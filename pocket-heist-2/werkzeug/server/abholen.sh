@@ -17,7 +17,7 @@ V=$(sed -n "s/^const V='\([0-9.]*\)'.*/\1/p" app.js)
 [ -s index.html ] && [ -s engine.js ] && [ -s film/vorspann.mp4 ] || { echo 'incomplete, nothing published' >&2; exit 1; }
 # code, pictures and sounds first, pages last; nothing is deleted, whoever is playing may still need the old files
 rsync -rt --no-links --chmod=D755,F644 --exclude=/werkzeug/ --exclude=/tests/ --exclude='.*' --exclude='/*.html' --include='*/' \
-  --include='*.js' --include='*.css' --include='*.json' --include='*.mp3' --include='*.mp4' --include='*.webp' --include='*.png' --include='*.svg' --include='*.woff2' --include='*.LICENSE' --include='/LICENSE*' --include=/klang/QUELLEN.md \
+  --include='*.js' --include='*.css' --include='*.json' --include='*.mp3' --include='*.mp4' --include='*.webp' --include='*.png' --include='*.svg' --include='*.woff2' --include='*.LICENSE' --include=/LICENSE --include=/LICENSE-INHALTE.txt --include=/LICENSE-PROGRAMM.txt --include=/klang/QUELLEN.md \
   --exclude='*' --prune-empty-dirs ./ "$ZIEL/"
 rsync -t --no-links --chmod=F644 ./*.html "$ZIEL/"
 echo "$NEU" > "$ZIEL/stand.txt"
