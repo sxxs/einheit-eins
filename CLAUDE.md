@@ -12,7 +12,7 @@
 │   ├── tests/             # node and browser tests
 │   └── werkzeug/          # renderers for pictures and sounds; server/ sets up and feeds the server
 ├── .github/workflows/     # checks after every push to main whether the server has fetched it
-├── CLAUDE.md README.md
+├── CLAUDE.md README.md LICENSE
 ```
 
 The folder keeps its old name on purpose: server, `stand.txt` and tests use it.

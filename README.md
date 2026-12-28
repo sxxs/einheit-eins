@@ -23,3 +23,7 @@ python3 -m http.server -d pocket-heist-2 8000
 Vor jedem Push: `node pocket-heist-2/tests/play.mjs` und `node pocket-heist-2/tests/umzug.mjs`, dazu die Browser-Tests (brauchen Playwright).
 
 Was auf `main` liegt, holt sich der Server nach etwa zwei Minuten selbst. Bis Dezember 2026 lag das Spiel in [sxxs/misc-public](https://github.com/sxxs/misc-public).
+
+## Lizenz
+
+Spielen, kopieren, ändern und weitergeben ist erlaubt, solange kein Geld damit verdient wird. Bilder, Filme, Klänge, Stimmen und Texte: CC BY-NC 4.0. Das Programm: PolyForm Noncommercial 1.0.0. Genaueres steht in [LICENSE](LICENSE).
