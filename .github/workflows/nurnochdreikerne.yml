@@ -1,0 +1,34 @@
+# Checks the game and then whether the own server has fetched it (pocket-heist-2/werkzeug/server/SERVER.md). Holds no secrets and touches no server.
+name: nurnochdreikerne.de
+on:
+  push:
+    branches: [main]
+    paths: ['pocket-heist-2/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nurnochdreikerne
+  cancel-in-progress: true
+jobs:
+  online:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Missions, codes, replays, move
+        run: |
+          node pocket-heist-2/tests/play.mjs
+          node pocket-heist-2/tests/umzug.mjs
+      - name: Is it online?
+        run: |
+          soll=$(git rev-parse HEAD:pocket-heist-2)
+          for i in $(seq 40); do
+            ist=$(curl -fsS --max-time 10 "https://nurnochdreikerne.de/stand.txt?$i" || true)
+            if [ "$ist" = "$soll" ]; then echo "online after about $((i * 15 - 15)) s"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::nurnochdreikerne.de still shows ${ist:-nothing}, expected $soll"; exit 1

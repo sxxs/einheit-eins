@@ -31,6 +31,7 @@ const licenses=readdirSync(root+'lib').filter(f=>f.endsWith('.LICENSE')).map(f=>
 const html=read('index.html').replace(/href="logo\.svg[^"]*"/,'href="'+data('logo.svg')+'"')
   .replace(/<link rel="stylesheet" href="style.css[^"]*">/,()=>'<style>'+css+'</style>')
   .replace('<script src="lib/lz-string.min.js"></script>',()=>'<script>'+read('lib/lz-string.min.js')+'</script>')
+  .replace(/<script src="umzug.js[^"]*"><\/script>\n/,'')
   .replace(/<script type="importmap">.*?<\/script>\n/s,'')
   .replace(/<script type="module" src="app.js[^"]*"><\/script>/,()=>'<script type="module">'+js+'</script>\n<!--\n'+licenses+'\n-->')
 writeFileSync(out,html)

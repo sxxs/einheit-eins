@@ -32,3 +32,21 @@ export function decode(value){
   }
   return {level:obj.level}
 }
+// What the old address handed over (umzug.js). Anybody can write such a link, so everything is checked. It only ever adds:
+// won stays won, nothing that is here gets overwritten, and it may come again at every visit of the old address.
+export function moveIn(save){
+  for(const [key,text] of Object.entries(save)){
+    try{
+      const v=JSON.parse(text),here=read(key,null)
+      if(key==='runs'){
+        const runs=(Array.isArray(v)?v:[]).slice(0,12).flatMap(r=>{
+          try{return Number.isFinite(r.date)?[{...decode(encode({level:r.level,moves:r.moves,ticks:r.ticks,rules:r.rules})),won:r.won===true,date:r.date}]:[]}catch{return []}
+        }),mine=here||[]
+        store(key,[...mine,...runs.filter(r=>!mine.some(m=>m.date===r.date))].sort((a,b)=>b.date-a.date).slice(0,12))
+      }else if(key==='draft'){if(here===null&&v&&validate(v)!=='Ungültiges Level.')store(key,v)} // a draft may be unfinished
+      else if(key==='form'){if(here===null&&Number.isFinite(v?.even)&&Number.isFinite(v?.seen))store(key,{even:v.even,seen:v.seen})}
+      else if(/^[a-z][a-z0-9]{1,11}$/.test(key)&&(typeof v==='boolean'||Number.isFinite(v))&&(here===null||v===true&&here===false&&key!=='sound'))store(key,v)
+    }catch{}
+  }
+}
+if(globalThis.UMZUG){moveIn(globalThis.UMZUG);delete globalThis.UMZUG}
