@@ -16,7 +16,7 @@ export const films={
     [7.21,9.74,'Da oben ist Weltall. Da kannst du nicht fliegen.'],
     [10.37,13,'Drei Kerne in den Kasten. Dann ziehe ich dich hoch.']
   ]},
-  film1:{title:'Film 1: Diebe',after:5,source:'film/diebe.mp4?v=2',known:46,lines:[
+  film1:{title:'Film 1: Diebe',after:5,source:'film/diebe.mp4?v=3',known:46,lines:[
     [5.3,7.39,'Drei Felder voll. Ich hole dich ab.'],
     [13.13,14.81,'Halt. Erst wird gefeiert.'],
     [37.84,39.73,'Jemand hat unsere Kerne gestohlen.'],
@@ -31,6 +31,14 @@ export const films={
     [15.56,17.26,'Wer hat das Licht ausgemacht?'],
     [19.14,20.69,'Das war nur eine Störung.']
   ]},
+  r2:{title:'Logbuch: Kein Strom',after:9,source:'film/logbuch2.mp4?v=1',known:19,lines:[
+    [1.04,3.98,'Logbuch. Das Schiff hat keinen Strom mehr.'],
+    [4.88,6.79,'Ich habe zu viel gefeiert.'],
+    [7.53,8.67,'Das streiche ich wieder.'],
+    [8.67,10.44,'Vera macht keine Fehler.'],
+    [13.49,16.24,'Da unten leuchtet etwas. Energiekerne!'],
+    [16.83,19.57,'Ich brauche sie. Sonst gehe ich aus.']
+  ]},
   film2:{title:'Film 2: Die Lampen',after:10,source:'film/lampen.mp4?v=1',known:44,lines:[
     [7.28,9.35,'Vera an Einheit eins. Bitte winken.'],
     [9.99,11.34,'Ist da noch jemand?'],
@@ -39,6 +47,23 @@ export const films={
     [40.55,43.5,'Der Stecker war lose. Repariert. Gern geschehen.'],
     [49.22,50.56,'War das alles?'],
     [51.69,53.93,'Nur noch drei Kerne, dann hole ich dich ab.']
+  ]},
+  r3:{title:'Logbuch: Der Plan',after:11,source:'film/logbuch3.mp4?v=1',known:20,lines:[
+    [0.42,1.91,'Ich kann nicht hinunter.'],
+    [2.14,4.13,'Aber ich habe sieben Drohnen.'],
+    [5.16,6.73,'Ich könnte sie wecken.'],
+    [7.13,10.22,'Dann fragen sie: Vera, warum ist es dunkel?'],
+    [10.27,12.05,'Dann muss ich sagen, dass ich es war.'],
+    [12.1,14.2,'Nein. Vera macht keine Fehler.'],
+    [14.51,15.9,'Ich lasse sie schlafen.'],
+    [15.95,17.12,'Dann fallen sie.'],
+    [17.34,18.7,'Ganz von allein.'],
+    [20.16,22.13,'Unten wachen sie auf und holen Kerne.'],
+    [22.13,23.59,'Und niemand fragt.']
+  ]},
+  dach2:{title:'Zwei Kerne',after:12,source:'film/dach2.mp4?v=1',known:9,lines:[
+    [3.55,4.73,'Ich hatte mehr erwartet.'],
+    [4.78,6.08,'Ich feiere trotzdem.']
   ]}
 }
 const STUCK=3000
@@ -108,7 +133,7 @@ export function film(id,{sound,known,done}){
   }
   const end=()=>{if(close())done()}
   // The tap that started the film, or its twin, must not end it as well.
-  const leave=()=>{if(performance.now()-begun>400&&!over){known();end()}}
+  const leave=()=>{if(performance.now()-begun>400&&!over){known(v.currentTime<KNOWN);end()}}
   function key(e){
     e.stopPropagation() // the game behind it hears nothing
     if(!['Escape',' ','Enter'].includes(e.key))return
@@ -132,7 +157,7 @@ export function film(id,{sound,known,done}){
     if(over)return
     if(v.currentTime!==seen){
       seen=v.currentTime;alive=performance.now()
-      if(seen>KNOWN&&!told){told=true;known()}
+      if(seen>KNOWN&&!told){told=true;known(false)}
     }
     const line=lines.find(([a,b])=>seen>=a&&seen<b)?.[2]||''
     if(text.textContent!==line)text.textContent=line

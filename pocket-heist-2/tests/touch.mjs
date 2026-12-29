@@ -3,12 +3,14 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {execSync} from 'node:child_process'
+import briefings from '../briefings.js'
+import {missions} from '../engine.js'
 const {chromium}=createRequire(execSync('npm root -g').toString().trim()+'/x')('playwright')
 const [address='http://localhost:8123/pocket-heist-2/',folder,only]=process.argv.slice(2)
 const browser=await chromium.launch({args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required']})
 async function open(width=1180,height=820,won=0){
   const context=await browser.newContext({viewport:{width,height},hasTouch:true,userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0 Safari/537.36',isMobile:true}),page=await context.newPage(),errors=[]
-  await context.addInitScript(n=>{for(const k of ['film','dach','film1','r1','film2'])localStorage.setItem('heist2.'+k,'true');for(let i=0;i<n;i++)localStorage.setItem('heist2.won'+i,'true')},won) // the films have a test of their own
+  await context.addInitScript(n=>{for(const k of ['film','dach','film1','r1','r2','film2','r3','dach2','zwei'])localStorage.setItem('heist2.'+k,'true');for(let i=0;i<n;i++)localStorage.setItem('heist2.won'+i,'true')},won) // the films have a test of their own
   page.on('pageerror',e=>errors.push(e.stack))
   page.on('response',r=>{if(r.status()>=400&&!/favicon/.test(r.url()))errors.push(r.status()+' '+r.url())})
   await page.goto(address+'?test')
@@ -16,7 +18,7 @@ async function open(width=1180,height=820,won=0){
   const cdp=await context.newCDPSession(page)
   const touch=(type,...p)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:p.map(([x,y],id)=>({x,y,id}))})
   const see=()=>page.evaluate(()=>window.heist())
-  const until=async(f,what)=>{for(let i=0;i<60;i++){const s=await see();if(f(s))return s;await page.waitForTimeout(150)}assert.fail(what+' '+JSON.stringify(await see()))}
+  const until=async(f,what)=>{for(let i=0;i<60;i++){const s=await see();if(f(s))return s;await page.waitForTimeout(150)}assert.fail(what+' '+JSON.stringify(await see())+errors.join())}
   const still=async()=>{for(let a=[0],b;;a=b){await page.waitForTimeout(250);b=(await see()).camera;if(b.every((v,i)=>Math.abs(v-a[i])<1))return}} // the camera has arrived
   return {page,touch,see,until,still,errors,picture:n=>folder&&page.screenshot({path:folder+'/'+n+'.png'})}
 }
@@ -47,19 +49,97 @@ async function play(){
   await page.tap('[data-id=ride]')
   assert((await see()).following)
   await page.waitForTimeout(1500)
-  // Drag with one finger: the thief flies up right until the finger is lifted.
+  // Drag with one finger: the thief flies down right until the finger is lifted.
   const start=await see()
-  await touch('touchStart',[600,500]);await touch('touchMove',[620,490]);await touch('touchMove',[650,475])
-  s=await until(s=>s.player[1]<=start.player[1]-1.4,'stick moves the thief')
+  await touch('touchStart',[600,500]);await touch('touchMove',[620,510]);await touch('touchMove',[650,525])
+  s=await until(s=>s.player[0]>=start.player[0]+1.4,'stick moves the thief')
   await picture('stick')
   assert(s.following)
   await touch('touchEnd')
   await page.waitForTimeout(700);const c=await see();await page.waitForTimeout(400);assert.deepEqual((await see()).player,c.player,'stops after the finger is gone')
-  // A tap on a field: back to following, and there.
-  const [x,y]=await page.evaluate(()=>window.heist().where(1,5))
+  // A tap on the first core, on the crystal itself: around the crate, and it is taken.
+  await page.tap('[data-id=fit]');await still();const [x,y]=await page.evaluate(()=>{const v=window.heist().where(0,5);return [v[0],v[1]-40*window.heist.view.scale]})
   await page.touchscreen.tap(x,y)
-  await until(s=>s.player[0]===1&&s.player[1]===5,'tap flies there')
+  s=await until(s=>s.taken===1,'tap flies there');assert(s.following);assert.deepEqual(s.player,[0,5])
   assert.deepEqual(errors,[]);console.log('play ok')
+}
+async function signal(){
+  const {page,until,errors,picture}=await open(390,844)
+  await page.tap('[data-id=start]');await until(s=>s.briefing,'briefing')
+  await page.tap('[data-id=skip]');await until(s=>s.tick>0,'playing')
+  await page.tap('#cloak');await page.waitForSelector('#cloak.active')
+  await picture('tarnung')
+  await page.evaluate(()=>{const g=window.heist.game();g.noticed=true;g.cloak=0})
+  await page.tap('#cloak')
+  assert.match(await page.textContent('#toast'),/lädt der nächste Kern sie nicht auf/)
+  await page.evaluate(()=>{
+    const g=window.heist.game(),b=g.guards[0]
+    g.other={drone:{t:'S',second:true,x:b.cx,y:b.cy},path:[],still:0}
+    g.giver={...g.player};g.awake=g.tick-300;g.alarm=39
+  })
+  await page.waitForSelector('dialog[open] [data-id=retry]')
+  assert.match(await page.textContent('dialog'),/zu nah an die wartende Drohne/);await page.waitForTimeout(300);await picture('wartende')
+  await page.waitForTimeout(200);await page.tap('[data-id=retry]');await until(s=>!s.result&&s.tick>0,'retry')
+  await page.evaluate(()=>{ // seen from afar while a gate is open: the gate is only the second thing to check
+    const g=window.heist.game();g.other={drone:{t:'S',second:true,...g.player},path:[],still:0};g.giver={...g.player};g.awake=g.tick-300
+    g.plugged.add(1);g.watched=g.other.drone;g.contact=false;g.alarm=999
+  })
+  await page.waitForSelector('dialog[open] [data-id=retry]')
+  assert.match(await page.textContent('dialog'),/wartende Drohne stand im Licht. Bring sie in Deckung.* Und sieh nach, welches Tor/)
+  assert.deepEqual(errors,[]);console.log('signal ok')
+}
+// The moment of being caught: the picture stands before the dialog comes, a tap shortens it and presses nothing.
+async function caught(){
+  const {page,see,until,errors,picture}=await open(390,844,3),wait=t=>page.waitForTimeout(t)
+  await page.evaluate(()=>{ // times are taken in the page, the machine of the tests is slow
+    window.seen=[];const d=document.querySelector('dialog'),show=d.showModal
+    d.showModal=function(){window.seen.push(['dialog',performance.now()]);show.call(d)}
+    const v=window.heist.view,freeze=v.freeze;v.freeze=function(h){if(h)window.seen.push(['hold',performance.now()]);freeze.call(v,h);if(h)window.kept={guard:h.guard&&[h.guard.x,h.guard.y],trap:h.trap,to:!!h.to,other:h.drone===window.heist.game().other?.drone}}
+    window.lose=(how,drone='player')=>{ // a guard with the drone right in front of it, or a wire
+      const g=window.heist.game(),b=g.guards[0];window.seen=[];g.path=[]
+      const p=drone==='player'?g.player:(g.other={drone:{t:'S',second:true,x:0,y:0},path:[],still:0},g.giver={...g.player},g.awake=g.tick-300,g.other.drone)
+      if(how==='wire'){g.level.rows=g.level.rows.map((r,y)=>[...r].map((t,x)=>x===p.x&&y===p.y?'T':t).join(''));g.tick=Math.ceil(g.tick/210)*210+1;return}
+      for(const r of g.guards)if(r!==b)r.asleep=-600
+      p.x=b.cx+.8*Math.cos(b.angle);p.y=b.cy+.8*Math.sin(b.angle);g.alarm=30;g.wary=2
+    }
+  })
+  const span=()=>page.evaluate(()=>(window.seen.find(s=>s[0]==='dialog')[1]-window.seen.find(s=>s[0]==='hold')[1])/1000)
+  const dialog=()=>page.waitForSelector('dialog[open] [data-id=retry]'),shut=async()=>assert(!await page.$('dialog[open]'))
+  const again=async()=>{await wait(500);await page.tap('dialog [data-id=retry]');await until(s=>!s.result&&s.tick>20&&!s.briefing,'again')}
+  const fails=()=>page.evaluate(()=>+localStorage.getItem('heist2.fehl1'))
+  await page.tap('[data-id=missions]');await page.tap('dialog [data-id=mission-1]');await wait(400);await page.tap('[data-id=start]');await until(s=>s.briefing,'briefing');await wait(500);await page.tap('[data-id=skip]');await until(s=>s.tick>20,'playing')
+  await page.evaluate(()=>lose('guard'));await until(s=>s.hold!==undefined,'the picture stands');const t=(await see()).tick
+  await picture('erwischt');await dialog();let d=await span();assert(d>.5&&d<1.25,'the dialog comes after '+d) // one slow frame more on a slow machine
+  assert.equal((await see()).tick,t,'no time runs');const kept=await page.evaluate(()=>[window.kept,window.heist.game().guards[0].x,window.heist.game().guards[0].y]);assert.deepEqual(kept[0].guard,kept.slice(1),'the guard that caught');assert.equal(await fails(),1)
+  // Right after the dialog came no button can be pressed, a moment later it can.
+  await again()
+  // The waiting drone, far outside the picture: the camera goes there.
+  await page.evaluate(()=>{const v=window.heist.view;v.pan(-2000,-2000)});await page.evaluate(()=>lose('guard','other'));await dialog()
+  let k=await page.evaluate(()=>{const g=window.heist.game(),d=g.other.drone,b=g.guards[0];return {...window.kept,at:[window.heist().where(d.x,d.y),window.heist().where(b.cx,b.cy)]}})
+  assert(k.to&&k.other);for(const [x,y] of k.at)assert(x>20&&x<370&&y>90&&y<740,'both in the picture '+k.at);assert.equal(await fails(),2)
+  await again()
+  // A tap in the middle, where the button will be: the dialog comes sooner and stays, a second tap at once does nothing either.
+  await page.evaluate(()=>{window.ends=0;const v=window.heist.view,f=v.freeze;v.freeze=function(h){f.call(v,h);if(h){const e=setInterval(()=>{if(h.end>.8)return;clearInterval(e);window.ends=h.end},1)}}})
+  await page.evaluate(()=>{ // the taps come from the page itself, at a fixed time after the drone was caught
+    const v=window.heist.view,f=v.freeze,tap=()=>{const e=document.elementFromPoint(195,500);for(const t of ['pointerdown','pointerup','click'])(document.querySelector('dialog[open] [data-id=retry]')||e).dispatchEvent(new PointerEvent(t,{bubbles:true,cancelable:true,clientX:195,clientY:500,pointerId:7,pointerType:'touch'}))}
+    const d=document.querySelector('dialog'),show=d.showModal;d.showModal=function(){show.call(d);window.tapped=true;setTimeout(tap,60);setTimeout(tap,200)}
+    v.freeze=function(h){f.call(v,h);if(h)setTimeout(tap,100)}
+    lose('wire')
+  })
+  await dialog();d=await span();assert(d<.7,'shortened '+d);assert(d>.3,'but still to be seen '+d);await wait(600)
+  assert(await page.$('dialog[open] [data-id=retry]'),'the tap pressed no button');assert.match(await page.textContent('dialog'),/Kurzschluss/);assert((await page.evaluate(()=>window.kept)).trap)
+  assert.equal(await fails(),3);await page.reload();await page.waitForFunction(()=>window.heist);await shut()
+  // R does not wait for the dialog, and the failure still counts.
+  await page.evaluate(()=>localStorage.setItem('heist2.angebot1','true'));await page.tap('[data-id=missions]');await page.tap('dialog [data-id=mission-1]');await wait(400);await page.tap('[data-id=start]');await until(s=>s.briefing,'briefing');await wait(500);await page.tap('[data-id=skip]');await until(s=>s.tick>20,'playing')
+  await page.evaluate(()=>{const v=window.heist.view,f=v.freeze;v.freeze=function(h){f.call(v,h);if(h)setTimeout(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'r',bubbles:true})),50)};const g=window.heist.game();g.wary=2;g.alarm=99})
+  await page.waitForFunction(()=>+localStorage.getItem('heist2.fehl1')===4);await until(s=>!s.result&&s.tick>0&&s.hold===undefined,'R');await shut()
+  // The ring under the drone: full, dark when the charge is gone, and with the next core six pieces one after the other.
+  await page.evaluate(()=>window.heist.game().guards.forEach(b=>b.asleep=-600))
+  const ring=()=>page.evaluate(()=>window.heist.view.ring);assert.equal(await ring(),1)
+  await page.keyboard.press(' ');await wait(300);await page.evaluate(()=>window.heist.game().cloak=2);await wait(500);assert((await ring())<=0,'dark');await picture('ring-leer')
+  const steps=await page.evaluate(()=>new Promise(done=>{const v=window.heist.view,draw=v.draw,all=[];v.draw=function(t){draw.call(v,t,1/60);all.push(v.ring);if(v.ring===1){v.draw=draw;done(all)}};window.heist.game().charge=1}))
+  assert(steps.length>20&&steps.length<50&&steps.some(r=>r>.3&&r<.7),'lights up in '+steps.length+' frames')
+  assert.deepEqual(errors,[]);console.log('caught ok')
 }
 async function edit(){
   const {page,touch,see,until,errors,picture}=await open()
@@ -105,14 +185,14 @@ async function key(){
   await until(s=>s.tick>0,'mission runs')
   const tap=async(x,y)=>{await still();const [a,b]=await page.evaluate(([x,y])=>window.heist().where(x,y),[x,y]);await page.touchscreen.tap(a,b);return until(s=>s.player[0]===x&&s.player[1]===y,'flies to '+x+','+y)}
   const word=()=>page.textContent('#key strong'),button=()=>page.isVisible('[data-id=use]')
-  await tap(5,7);await tap(7,7);await page.waitForTimeout(300);assert.equal(await word(),'dabei');assert(!await button());await picture('schluessel')
-  await tap(4,6);await tap(1,6);await page.waitForTimeout(300);assert.equal(await word(),'steckt');assert(await button());await picture('fassung')
+  await tap(9,2);await page.waitForTimeout(300);assert.equal(await word(),'dabei');assert(!await button());await picture('schluessel')
+  await tap(9,3);await page.waitForTimeout(300);assert.equal(await word(),'steckt');assert(await button());await picture('fassung')
   const box=q=>page.locator(q).boundingBox(),all=await Promise.all(['use','cloak','restart','pause'].map(k=>box('[data-id='+k+']')))
   all.forEach((a,i)=>all.slice(i+1).forEach(b=>assert(a.x+a.width<=b.x||b.x+b.width<=a.x||a.y+a.height<=b.y||b.y+b.height<=a.y,'buttons overlap')))
   await page.tap('[data-id=use]');await page.waitForTimeout(300);assert.equal(await word(),'dabei')
-  await tap(1,7);assert(!await button())
-  await touch('touchStart',[200,500]);await touch('touchMove',[215,492]);await touch('touchMove',[250,475]) // the stick: up right, over the socket
-  await until(s=>s.player[1]<=5,'the stick passes');await touch('touchEnd');await page.waitForTimeout(500)
+  await tap(8,3);assert(!await button())
+  await touch('touchStart',[200,500]);await touch('touchMove',[215,507]);await touch('touchMove',[250,525]) // the stick: down right, over the socket
+  await until(s=>s.player[0]>=11,'the stick passes');await touch('touchEnd');await page.waitForTimeout(500)
   assert.equal(await word(),'dabei','flying past changes nothing')
   assert.deepEqual(errors,[]);console.log('key ok')
 }
@@ -157,35 +237,238 @@ async function cheer(){ // whoever taps during the cheering still gets BRAVO and
   await page.waitForSelector('#glory h2',{timeout:9000});await page.waitForTimeout(500);await picture('bravo')
   await page.waitForSelector('dialog[open] [data-id=mission-2]',{timeout:20000})
   await page.waitForFunction(()=>window.heard>5,null,{timeout:9000})
-  assert(await page.evaluate(()=>window.word)>900,'BRAVO can be read');assert.deepEqual(errors,[]);console.log('cheer ok')
+  assert(await page.evaluate(()=>window.word)>900,'BRAVO can be read');assert.deepEqual(errors,[])
+  // The harder version of mission 4 is celebrated in full, but only at the first win.
+  const hard=await open(1180,820,3)
+  await hard.page.evaluate(()=>localStorage.setItem('heist2.fassung3','1'));await hard.page.reload();await hard.page.waitForFunction(()=>window.heist)
+  for(const word of ['Voller Erfolg','Bravo']){
+    await hard.page.waitForSelector('[data-id=start]');await hard.page.tap('[data-id=start]');await hard.until(s=>s.briefing||s.tick>0,'starts')
+    if((await hard.page.evaluate(()=>window.heist())).briefing)await hard.page.tap('[data-id=skip]')
+    await hard.until(s=>s.tick>0,'runs');await hard.page.evaluate(()=>window.heist.win())
+    await hard.page.waitForSelector('dialog[open] h2',{timeout:30000});assert.equal(await hard.page.textContent('dialog[open] h2'),word)
+    await hard.page.reload();await hard.page.waitForFunction(()=>window.heist);await hard.page.tap('[data-id=missions]');await hard.page.tap('dialog [data-id=mission-3]')
+  }
+  assert.deepEqual(hard.errors,[]);console.log('cheer ok')
 }
-async function adapt(){ // seen: a sign and a word. Two first tries won: one more guard. Two failures: back again, and a little help
-  const {page,see,until,errors,picture}=await open(1180,820,3),game=f=>page.evaluate(f)
+async function between(){ // the box after mission 1, the search after 2, the core too many after 4, her list after 7, two faces after 9: seen once by whoever watches, never in the way of a tapping finger
+  const box=t=>t.page.evaluate(()=>document.querySelector('#moment:not(.over)')?.className),kept=(t,k)=>t.page.evaluate(k=>localStorage.getItem('heist2.'+k),k)
+  const won=async t=>{await t.page.evaluate(()=>window.heist.win());await t.page.waitForSelector('dialog[open] .primary',{timeout:30000})}
+  for(const [n,name,words] of [[1,'kasten',['Drei Kerne reichen. Morgen hole ich dich ab.','Sie sind weg. Merkwürdig.']],[2,'suche',['Nur noch drei Kerne, dann hole ich dich ab.']],
+    [4,'fest',['Morgen hole ich dich ab. Wenn die Kerne dann noch da sind.','Bis jetzt waren sie immer weg.']],[7,'liste',['Ab jetzt zähle ich alles. Wegen des Diebs.','Bis jetzt komme ich auf null.']],[9,'gesichter',['Sie schnarchen nicht. Meine Drohnen auch nicht.','Zufall.']]]){
+    // Who watches.
+    const a=await open(1180,820,n-1);await won(a);const said=await a.page.textContent('dialog .said');assert(!words.some(w=>said.includes(w)),'only the joke in the dialog: '+said)
+    if(n>2)assert.match(said,{4:/Das wird länger gefeiert\.“$/,7:/Das ergibt sechs\.“$/,9:/Zwei Wachen schlafen jetzt\.“$/}[n])
+    await a.page.evaluate(()=>{window.lines=[];const look=()=>{const t=document.querySelector('#moment p')?.textContent;if(t&&!window.lines.includes(t))window.lines.push(t);requestAnimationFrame(look)};look()})
+    await a.page.tap('dialog .primary');await a.until(s=>s.between,'moment '+name);assert.equal(await box(a),name)
+    if(n===7)await a.page.waitForFunction(()=>[...document.querySelectorAll('.screen strong')].map(b=>b.textContent).join()==='7,1,0',null,{timeout:30000})
+    await a.page.setViewportSize({width:820,height:1180}) // turned in the middle of it
+    await a.page.waitForFunction(()=>!window.heist().between,null,{timeout:30000});assert.deepEqual(await a.page.evaluate(()=>window.lines),words)
+    assert.equal(await kept(a,name),'true');assert.equal(await a.page.evaluate(()=>document.body.className.includes('searching')||!!window.heist.view.search),false)
+    await a.page.waitForTimeout(500);await a.page.tap('[data-id=start]');await a.until(s=>s.briefing,'briefing after '+name)
+    // The second time nothing.
+    await a.page.evaluate(()=>location.reload());await a.page.waitForTimeout(500);await a.page.waitForFunction(()=>window.heist);await a.page.tap('[data-id=start]');await a.until(s=>s.briefing,'at once');assert.equal(await box(a),undefined)
+    assert.deepEqual(a.errors,[]);await a.page.context().close()
+    // A tap ends it, and the same tap presses nothing behind it. Then a key.
+    for(const how of ['tap','key']){
+      const b=await open(390,844,n-1);await won(b);await b.page.tap('dialog .primary');await b.until(s=>s.between,'moment')
+      const at=await b.page.evaluate(()=>{const r=document.querySelector('[data-id=start]').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})
+      if(how==='tap')await b.page.touchscreen.tap(...at);else await b.page.keyboard.press('Enter')
+      const s=await b.see();assert(!s.between&&!s.briefing&&s.mode==='preview','gone at once, nothing pressed');await b.page.waitForTimeout(500);assert(!(await b.see()).briefing)
+      await b.page.tap('[data-id=start]');await b.until(s=>s.briefing,'briefing');assert.deepEqual(b.errors,[]);await b.page.context().close()
+    }
+    // Who is further, or plays the mission again, does not see it.
+    const c=await open(1180,820,n+1);await c.page.tap('[data-id=missions]');await c.page.tap('dialog [data-id=mission-'+n+']');await c.page.waitForTimeout(500);assert(!(await c.see()).between);await c.page.context().close()
+  }
+  console.log('between ok')
+}
+async function glances(){ // the same moments in the list of missions, and what a finger can do right after a mission
+  // In the list of missions: only what is behind somebody, once more and back to the list. On the first screen, during a mission's preview and in the editor.
+  const spots=t=>t.page.$$eval('.map .glance',l=>l.map(b=>+b.dataset.id.slice(8)))
+  for(const [w,h] of [[390,844],[844,390],[820,1180],[1180,820]]){
+    for(const [won,all] of [[0,[]],[1,[1]],[4,[1,2,4]],[6,[1,2,4]]].slice(w===390?0:3)){const t=await open(w,h,won);await t.page.tap('[data-id=missions]');assert.deepEqual(await spots(t),all,'after '+won);await t.page.context().close()}
+    const t=await open(w,h,12);await t.page.tap('[data-id=missions]');assert.deepEqual(await spots(t),[1,2,4,7,9])
+    const [all,high,small]=await t.page.evaluate(()=>{const d=document.querySelector('dialog'),hit=(b,x,y)=>document.elementFromPoint(x,y)?.closest('button')===b;return [d.scrollHeight,d.clientHeight,[...d.querySelectorAll('.link .reel')].filter(b=>{const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return ![[-21.5,0],[21.5,0],[0,-21.5],[0,21.5]].every(([p,q])=>hit(b,x+p,y+q))}).map(b=>b.dataset.id)]})
+    assert(all<=high+1,'scrolls at '+w);assert.deepEqual(small,[],'44 pixels for a finger at '+w);await t.picture('liste'+w)
+    // With twenty missions it still fits.
+    const long=await t.page.evaluate(()=>{const m=document.querySelector('.map'),old=[...m.children];for(let i=0;i<7;i++)m.append(old[i+3].cloneNode(true));const d=document.querySelector('dialog');return d.scrollHeight-d.clientHeight})
+    if(Math.min(w,h)>500)assert(long<=1,'twenty at '+w+': '+long)
+    await t.picture('liste20-'+w);assert.deepEqual(t.errors,[]);await t.page.context().close()
+  }
+  const e=await open(1180,820,12);await e.page.tap('[data-id=missions]')
+  for(const n of [1,2,4,7,9]){
+    const was=(await e.see()).camera;await e.page.tap('[data-id=glimpse-'+n+']');await e.until(s=>s.between,'again '+n)
+    if(n===2)await e.page.waitForFunction(()=>window.heist.view.search?.found===window.heist.view.search?.cores?.length,null,{timeout:30000})
+    if(n%2)await e.page.touchscreen.tap(600,400);await e.page.waitForFunction(()=>!window.heist().between,null,{timeout:30000});await e.page.waitForSelector('dialog[open] .map')
+    assert.deepEqual((await e.see()).camera,was);assert.equal((await e.see()).mode,'preview');assert.equal(await e.page.evaluate(()=>document.body.className),'');await e.page.waitForTimeout(500);assert(await e.page.isVisible('dialog .map'),'the tap pressed nothing')
+  }
+  // From the first screen and from the editor the search still finds its own map, and what was there comes back.
+  for(const [id,cls,mode] of [['title','welcome','preview'],['editor','','edit']]){
+    await e.page.tap('dialog [data-id=close]');await e.page.tap(id==='title'?'header [data-id=title]':'#title [data-id=editor]');await e.page.waitForTimeout(500)
+    await e.page.tap(id==='title'?'#title [data-id=missions]':'nav [data-id=missions]');await e.page.waitForTimeout(700);await e.page.tap('[data-id=glimpse-2]')
+    await e.page.waitForFunction(()=>window.heist.view.search?.cores?.length>2&&window.heist.view.search.found===window.heist.view.search.cores.length,null,{timeout:30000});await e.picture('suche-'+id)
+    await e.page.waitForFunction(()=>!window.heist().between,null,{timeout:30000});await e.page.waitForSelector('dialog[open] .map');assert.equal(await e.page.evaluate(()=>document.body.className),cls);assert.equal((await e.see()).mode,mode);await e.page.waitForTimeout(700)
+  }
+  assert.deepEqual(e.errors,[]);await e.page.context().close()
+  // The buttons beside the way on wait for a moment, after a failure nothing waits.
+  const d=await open(390,844,0);await d.page.evaluate(()=>{window.heist.win();const t=setInterval(()=>{const b=document.querySelector('dialog[open] [data-id=retry]');if(!b)return;clearInterval(t);b.click();window.early=document.querySelector('dialog').open},10)})
+  await d.page.waitForFunction(()=>window.early!==undefined,null,{timeout:30000});assert.equal(await d.page.evaluate(()=>window.early),true,'the dialog stays');await d.page.waitForTimeout(900);await d.page.tap('dialog [data-id=retry]');await d.until(s=>s.mode==='play','then it reacts')
+  // Turning the device while a dialog is open: the map behind it is drawn again.
+  await d.page.waitForTimeout(400);if((await d.see()).briefing)await d.page.tap('[data-id=skip]');await d.until(s=>s.tick>0,'runs');await d.page.tap('[data-id=pause]');await d.page.waitForSelector('dialog[open]')
+  await d.page.setViewportSize({width:844,height:390});await d.page.waitForTimeout(400);await d.picture('gedreht')
+  const seen=await d.page.evaluate(()=>{const c=document.querySelector('#world'),p=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<p.length;i+=4)n+=p[i]>0;return n/(p.length/4)})
+  assert(seen>.05,'map is there '+seen);assert.deepEqual(d.errors,[]);console.log('glances ok')
+}
+async function adapt(){ // seen: a sign and a word. Two of three first tries won: the harder version. Failures never change what can be seen
+  const {page,see,until,errors,picture}=await open(1180,820,3),game=f=>page.evaluate(f),kept=k=>page.evaluate(k=>JSON.parse(localStorage.getItem('heist2.'+k)),k)
   const go=async()=>{await until(s=>s.briefing,'briefing');await page.waitForTimeout(400);await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')}
-  const lose=async()=>{await game(()=>{const g=window.heist.game();g.wary=2;g.alarm=99});await page.waitForSelector('dialog[open] [data-id=retry]',{timeout:20000})}
+  const lose=async()=>{await game(()=>{const g=window.heist.game();g.wary=2;g.alarm=99});await page.waitForSelector('dialog[open] [data-id=retry]',{timeout:20000});await page.waitForTimeout(400)}
+  const again=async()=>{await lose();await page.tap('dialog [data-id=retry]')},resting=()=>game(()=>window.heist.game().guards.filter(b=>b.asleep).length)
   assert.equal((await see()).guards,5);await page.tap('[data-id=start]');await go()
   await game(()=>{const g=window.heist.game();g.alarm=11;g.spot=undefined;const t=setInterval(()=>{if(g.wary)return clearInterval(t);g.alarm=11},5)})
   await page.waitForFunction(()=>window.heist.game().wary>0);assert.match(await page.textContent('#toast'),/bemerkt/)
   await page.waitForTimeout(900);await picture('wachsam')
   await game(()=>window.heist.win());await page.waitForSelector('dialog[open] [data-id=mission-4]',{timeout:30000})
-  assert.deepEqual(await game(()=>JSON.parse(localStorage.getItem('heist2.form'))),{even:1,seen:1})
-  // After the easy version the hard one can be chosen; afterwards the dialog says which one it was.
-  await page.waitForTimeout(500);await picture('leicht-geschafft');assert(!await page.$('dialog .hard'));await page.tap('dialog [data-id=hard-3]')
+  assert.deepEqual(await kept('form'),{last:[1],seen:1})
+  // After the easy version the hard one can be chosen, and the other way round; the dialog says which one it was.
+  await page.waitForTimeout(900);await picture('leicht-geschafft');assert(!await page.$('dialog .hard'));await page.tap('dialog [data-id=hard-3]')
   await until(s=>s.guards===6,'chosen');await page.tap('[data-id=start]');await go()
-  await lose();await page.waitForTimeout(400);await page.tap('dialog [data-id=retry]');await until(s=>s.tick>0,'again');await lose();await page.waitForTimeout(400);await page.tap('dialog [data-id=retry]')
-  await until(s=>s.tick>0&&s.guards===6,'what was chosen stays')
-  await game(()=>window.heist.win());await page.waitForSelector('dialog[open] [data-id=mission-4]',{timeout:30000});assert.match(await page.textContent('dialog'),/Schwere Fassung/);assert(!await page.$('dialog [data-id=hard-3]'))
-  await page.waitForTimeout(500);await picture('schwer-geschafft');await page.tap('dialog [data-id=home]');await page.tap('[data-id=missions]');await page.waitForSelector('dialog [data-id=mission-3]')
-  assert.match(await page.textContent('dialog [data-id=mission-3]'),/schwer/);await page.tap('dialog [data-id=mission-3]');await until(s=>s.guards===5,'the list decides anew')
-  await game(()=>localStorage.setItem('heist2.form','{"even":2,"seen":1}'))
-  await page.waitForTimeout(500);await page.tap('[data-id=missions]');await page.tap('dialog [data-id=mission-3]')
-  await until(s=>s.guards===6,'one more guard');await page.waitForTimeout(900);await picture('eine-mehr')
-  await page.tap('[data-id=start]');await until(s=>/sehr schnell/.test(s.text),'her own briefing');await go()
-  assert.equal(await game(()=>window.heist.game().strict),1)
-  await lose();await page.waitForTimeout(500);await page.tap('dialog [data-id=retry]');await until(s=>s.tick>0,'second');assert.equal((await see()).guards,6)
-  await lose();await page.waitForTimeout(500);await page.tap('dialog [data-id=retry]');await until(s=>s.tick>0,'third')
-  assert.deepEqual(await game(()=>{const g=window.heist.game();return [g.guards.length,g.strict,g.mercy,g.wary]}),[5,0,1,-1])
+  await again();await until(s=>s.tick>0,'again');await again();await until(s=>s.tick>0&&s.guards===6,'what was chosen stays')
+  assert.deepEqual(await game(()=>{const g=window.heist.game();return [g.mercy,g.wary]}),[1,-1],'a little help without a word')
+  await game(()=>window.heist.win());await page.waitForSelector('dialog[open] [data-id=norm-3]',{timeout:30000});assert.match(await page.textContent('dialog'),/Schwere Fassung/);assert(!await page.$('dialog [data-id=hard-3]'))
+  assert.deepEqual((await kept('form')).last,[1],'only a mission that is new counts')
+  await page.waitForTimeout(900);await picture('schwer-geschafft');await page.tap('dialog [data-id=home]');await page.tap('[data-id=missions]');await page.waitForSelector('dialog [data-id=mission-3]')
+  assert.equal(await page.getAttribute('dialog [data-id=fassung-3]','aria-checked'),'true');assert.match(await page.getAttribute('dialog [data-id=fassung-3]','aria-label'),/geschafft/);await page.tap('dialog [data-id=mission-3]');await until(s=>s.guards===6,'the version from last time')
+  // Two of the last three: mission 6 comes with one more guard. A save from before 2.14 is understood.
+  for(const [form,n] of [[{even:1,seen:0},4],[{last:[1,0,1],seen:1},5],[{even:2,seen:1},5]]){
+    await game(()=>localStorage.setItem('heist2.won4','true'));await page.evaluate(f=>localStorage.setItem('heist2.form',JSON.stringify(f)),form)
+    await page.tap('[data-id=missions]');await page.tap('dialog [data-id=mission-5]');await until(s=>s.guards===n,'guards '+JSON.stringify(form)+' '+n);await page.waitForTimeout(300)
+  }
+  await page.tap('[data-id=start]');await go();assert.equal(await game(()=>window.heist.game().strict),1);await picture('eine-mehr')
+  await again();await until(s=>s.tick>0,'second');assert.deepEqual((await kept('form')).last,[1,1,0]);await again();await until(s=>s.tick>0,'third');assert.equal((await see()).guards,5);assert.equal(await resting(),0)
+  // The third failure: she asks, nobody sleeps, and the version stays. Whoever declines is never asked again.
+  await again();await until(s=>s.briefing&&s.tick===0&&/Sicherheitslücke/.test(s.text),'she asks');assert.equal(await resting(),0);await page.tap('[data-id=skip]');await until(s=>s.tick>60,'runs')
+  for(let i=0;i<4;i++){await again();const s=await until(s=>s.tick>0,'runs at once '+i);assert(!s.briefing&&s.guards===5);assert.equal(await resting(),0)}
+  await game(()=>window.heist.win());await page.waitForSelector('dialog[open] [data-id=mission-6]',{timeout:30000});assert(!/Pause/.test(await page.textContent('dialog')))
   assert.deepEqual(errors,[]);console.log('adapt ok')
+}
+async function phone(){ // after three failures: she asks once. Key 6 calls a guard, any tap ends the call, and the guard sleeps until the mission is won
+  for(const [w,h] of [[1180,820],[390,844],[844,390]]){
+    const {page,see,until,errors,picture}=await open(w,h,10),game=f=>page.evaluate(f),kept=k=>page.evaluate(k=>JSON.parse(localStorage.getItem('heist2.'+k)),k),wait=n=>page.waitForTimeout(n)
+    await game(()=>localStorage.setItem('heist2.fehl10','1'))
+    const resting=()=>game(()=>window.heist.game().guards.filter(b=>b.asleep).length),clear=()=>game(()=>[...document.querySelectorAll('.vera button,.keys button')].map(b=>b.getBoundingClientRect()).every((a,i,all)=>a.left>=0&&a.top>=0&&a.right<=innerWidth&&a.bottom<=innerHeight&&a.height>=40&&all.slice(i+1).every(b=>a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1)))
+    const lose=async()=>{await game(()=>{const g=window.heist.game();g.wary=2;g.alarm=99});await page.waitForSelector('dialog[open] [data-id=retry]',{timeout:20000});await wait(400);await page.tap('dialog [data-id=retry]')}
+    // Before that the key has no function, and says so.
+    await page.tap('[data-id=start]');await until(s=>s.briefing&&s.text,'briefing');await wait(300);await page.tap('[data-id="dial-#"]');await wait(300)
+    assert(!/Wache/.test(await page.textContent('.keys')));await page.tap('[data-id=dial-6]');await until(s=>/keine Funktion/.test(s.text),'the old joke');await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
+    await lose();await until(s=>s.tick>0,'second');await lose()
+    await until(s=>s.briefing&&/Sicherheitslücke/.test(s.text),'she asks');await wait(1300);await picture('angebot'+w);assert(await clear(),'buttons at '+w)
+    const [a,b]=await Promise.all(['.ways [data-id="dial-#"]','.ways [data-id=skip]'].map(q=>page.locator(q).boundingBox()));assert(Math.abs(a.width-b.width)<1&&Math.abs(a.height-b.height)<1,'equally large')
+    await page.touchscreen.tap(w*.3,h*.35);await wait(200);assert((await see()).briefing,'a tap beside the buttons is no answer')
+    if(w===844){await page.keyboard.press('6')} // straight from the question
+    else{
+      await page.tap('[data-id="dial-#"]');await until(s=>/Ausführliche/.test(s.text),'her menu');await wait(400);assert(await page.isVisible('.keys .new[data-id=dial-6]'));assert.match(await page.textContent('[data-id=dial-6]'),/Wache/);await picture('taste'+w);assert(await clear(),'keys at '+w)
+      await page.tap('[data-id=dial-6]')
+    }
+    await page.touchscreen.tap(w*.3,h*.35);await until(s=>/tutet/.test(s.text),'it rings');assert((await see()).briefing,'a second tap of a quick finger is too early');assert.equal(await resting(),0,'still awake');await picture('tutet'+w)
+    if(w===1180){ // listen to all of it
+      const heard=[];for(let i=0;i<400&&(await see()).briefing;i++){const t=(await see()).text;const asleep=await game(()=>-(window.heist.game().guards.find(b=>b.asleep)?.asleep||0));assert(asleep<85||asleep>270,'no bright eyes before their time');if(t&&heard.at(-1)!==t){heard.push(t);await wait(500);await picture('anruf'+heard.length)}await wait(80)}
+      assert.deepEqual(heard,briefings.find(b=>b.id==='c1').lines.map(l=>l.text))
+    }else{await until(s=>/Hier ist Vera/.test(s.text),'she speaks');await picture('anruf'+w);await wait(1000);w===844?await page.keyboard.press('x'):await page.touchscreen.tap(w*.3,h*.35)}
+    await until(s=>s.tick>0,'the mission runs');assert.equal(await resting(),1);assert.deepEqual(await game(()=>[window.heist.game().log.slice(0,2),window.heist.game().guards.find(b=>b.asleep).asleep]),[[[0,'mercy',2],[0,'rest',3]],-600]);await wait(500);await picture('schlaeft'+w)
+    // It sleeps on in the next try, without a word. Another call only after three more failures, a short one; then nobody is left.
+    await lose();await until(s=>s.tick>0,'next');assert.equal(await resting(),1)
+    const dial=async()=>{await page.tap('[data-id=pause]');await page.tap('dialog [data-id=home]');await wait(300);await page.tap('[data-id=start]');await until(s=>s.briefing&&s.text,'briefing');await page.tap('[data-id="dial-#"]');await wait(300);await page.tap('[data-id=dial-6]')}
+    await dial();await until(s=>/keine Wache ans Telefon/.test(s.text),'nobody');await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
+    if(w===1180){
+      await lose();await until(s=>s.tick>0,'five');await lose();await until(s=>s.tick>0&&!s.briefing,'six, no question')
+      await dial();await until(s=>/tutet\. Piep/.test(s.text),'the short call');await until(s=>/wieder abgenommen/.test(s.text),'again');await picture('nochmal');await until(s=>s.tick>0,'runs by itself');assert.equal(await resting(),2)
+      await lose();await lose();await lose();await until(s=>s.tick>0,'nine');await dial();await until(s=>/keine Wache ans Telefon/.test(s.text),'nobody left');await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
+    }
+    // Won: nobody talks about it, and everybody is awake again.
+    await game(()=>window.heist.win());await page.waitForSelector('dialog[open] [data-id=retry]',{timeout:60000});assert(!/Pause|Anruf|schläft/.test(await page.textContent('dialog')))
+    assert.deepEqual(await kept('anruf10'),[]);await wait(900);await page.tap('dialog [data-id=retry]');await until(s=>s.tick>0,'once more');assert.equal(await resting(),0)
+    assert.deepEqual(errors,[]);await page.context().close()
+  }
+  console.log('phone ok')
+}
+async function choice(){ // the switch on a tile of the map: it only changes the version, and what was chosen stays
+  for(const [w,h] of [[1180,820],[1024,768],[844,390],[390,844],[375,667]]){
+    const {page,see,until,errors,picture}=await open(w,h,7),kept=k=>page.evaluate(k=>JSON.parse(localStorage.getItem('heist2.'+k)),k),wait=n=>page.waitForTimeout(n)
+    await page.evaluate(()=>{localStorage.setItem('heist2.schwer3','true');localStorage.setItem('heist2.form','{"last":[1,1,1],"seen":0}')})
+    const on=i=>page.getAttribute('.map [data-id=fassung-'+i+']','aria-checked'),name=i=>page.textContent('.map [data-id=mission-'+i+'] span')
+    await page.tap('[data-id=missions]');await page.waitForSelector('dialog .map')
+    assert.deepEqual(await page.$$eval('.strip',l=>l.map(b=>b.dataset.id)),[3,5,6,7].map(i=>'fassung-'+i),'open missions only')
+    assert.deepEqual([await on(5),await on(7)],['false','true'],'without a choice the tile shows what would come');assert.equal(await name(7),'Auf der falschen Seite')
+    const size=await page.evaluate(()=>[...document.querySelectorAll('.strip')].map(b=>b.offsetHeight));assert(size.every(n=>n>=(w>1000?44:36)),'high enough '+size)
+    for(let i=0;i<5;i++)await page.tap('[data-id=fassung-7]',{delay:0}) // tapped in a hurry
+    assert.equal(await on(7),'false');assert.equal(await name(7),'Tür zu');assert(await page.isVisible('dialog .map'),'starts nothing')
+    await page.focus('[data-id=fassung-5]');await page.keyboard.press('Space');assert.equal(await on(5),'true');assert.equal(await page.getAttribute('[data-id=fassung-5]','role'),'switch')
+    // Two fingers at once, on the tile and on its switch: nothing breaks.
+    const cdp=await page.context().newCDPSession(page),[p,q]=await page.evaluate(()=>['mission-6','fassung-6'].map(k=>{const r=document.querySelector('.map [data-id='+k+']').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}}))
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...p,id:0},{...q,id:1}]});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await wait(300);assert(await page.isVisible('dialog .map'))
+    const [all,high,cut]=await page.evaluate(()=>{const d=document.querySelector('dialog');return [d.scrollHeight,d.clientHeight,[...d.querySelectorAll('.tile,.go,.strip')].filter(t=>t.scrollHeight>t.clientHeight+1||t.scrollWidth>t.clientWidth+1).map(t=>t.innerText)]})
+    assert(all<=high+1,'scrolls at '+w);assert.deepEqual(cut,[],'cut off at '+w);await wait(200);await picture('schalter'+w)
+    // The map behind the list follows, the rest of the tile starts what was chosen, and winning on or failing never changes the choice.
+    await page.tap('dialog [data-id=close]');await until(s=>s.rows.join()===missions[7].rows.join(),'the chosen map behind it')
+    await page.tap('[data-id=missions]');await page.tap('dialog [data-id=mission-5]');await until(s=>s.guards===5,'harder by hand');await page.evaluate(()=>{localStorage.setItem('heist2.form','{"last":[0,0,0],"seen":0}')})
+    await page.tap('[data-id=missions]');assert.deepEqual([await on(5),await on(7)],['true','false'])
+    // Each version has a mark of its own: only the harder one was won here.
+    await page.evaluate(()=>{for(const k of ['won7','schwer7','nurschwer7'])localStorage.setItem('heist2.'+k,'true')});await page.tap('dialog [data-id=close]');await page.tap('[data-id=missions]')
+    assert.deepEqual(await page.evaluate(()=>[3,5,7].map(i=>[!!document.querySelector('.map [data-id=mission-'+i+'] em'),!!document.querySelector('.map [data-id=fassung-'+i+'] svg')])),[[true,true],[true,false],[false,true]])
+    assert.deepEqual(errors,[]);await page.context().close()
+  }
+  console.log('choice ok')
+}
+async function hint(){ // 90 seconds of flying without anything new, over all tries: a hint on the radio, another one later, both again in the pause menu
+  for(const [w,h] of [[1180,820],[390,844],[844,390]]){
+    const {page,see,until,errors,picture}=await open(w,h,1),late=t=>page.evaluate(t=>{window.heist.stuck().t=t},t),said=()=>page.textContent('#toast .radio')
+    await page.tap('[data-id=start]');await until(s=>s.briefing,'briefing');await page.waitForTimeout(400);await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
+    await page.tap('[data-id=pause]');assert(!await page.$('dialog [data-id=tip]'),'none yet');await page.tap('dialog .stack [data-id=close]')
+    await late(60);await page.waitForTimeout(400);const t=await page.evaluate(()=>window.heist.stuck().t);assert(t>60&&t<70);await page.waitForTimeout(700)
+    await page.evaluate(()=>window.heist.game().taken.add(9999));await page.waitForTimeout(300);assert(await page.evaluate(()=>window.heist.stuck().t<5),'something new sets it back');await page.evaluate(()=>window.heist.game().taken.delete(9999))
+    await late(89.9);await page.evaluate(()=>{window.heist.game().alarm=5});await until(s=>s.tick>260,'a while')
+    await page.waitForFunction(()=>/Vera:.*blaue/i.test(document.querySelector('#toast').textContent),null,{timeout:20000});await page.waitForTimeout(700);await picture('tipp'+w)
+    const a=(await see()).tick;await page.waitForTimeout(300);assert((await see()).tick>a,'the game goes on')
+    await page.evaluate(()=>{window.heist.game().charge=0});await page.tap('#cloak');await page.waitForTimeout(200);assert.match(await page.textContent('#toast .hint'),/^Tarnung leer/);assert.match(await said(),/^Vera/,'both can be read');await picture('zweizeilig'+w)
+    const [box,...bars]=await page.evaluate(()=>['#toast','[data-id=pause]','[data-id=retry]','[data-id=restart]','[data-id=cloak]'].map(q=>document.querySelector(q)?.getBoundingClientRect()).filter(r=>r?.width).map(r=>[r.left,r.top,r.right,r.bottom]))
+    assert(box[0]>=0&&box[2]<=w&&box[3]<=h,'the hint is on the screen');for(const b of bars)assert(box[2]<=b[0]||b[2]<=box[0]||box[3]<=b[1]||b[3]<=box[1],'covers a button at '+w)
+    const first=await said();await page.waitForFunction(()=>!document.querySelector('#toast').textContent,null,{timeout:25000})
+    await late(89.9);await page.waitForSelector('#toast .radio',{timeout:20000});assert.notEqual(await said(),first)
+    await page.tap('[data-id=pause]');await page.tap('dialog [data-id=tip]');await page.waitForTimeout(300);assert.equal(await page.textContent('#tip'),await said());await picture('tipp-pause'+w)
+    assert(await page.evaluate(()=>{const d=document.querySelector('dialog');return d.scrollHeight<=d.clientHeight+1||d.scrollHeight<=innerHeight}),'fits '+w)
+    await page.tap('dialog [data-id=tip]');assert.equal(await page.textContent('#tip'),first);await page.tap('dialog .stack [data-id=close]')
+    assert.equal(await page.evaluate(()=>localStorage.getItem('heist2.tipp1')),'2');assert.deepEqual(errors,[]);await page.context().close()
+  }
+  console.log('hint ok')
+}
+async function twelve(){ // two from the start: the way over by button, by the drone itself and by its face at the edge; a plug opens the gate of the other
+  for(const [w,h] of [[1180,820],[390,844],[844,390]]){
+    const {page,see,until,errors,picture,still}=await open(w,h,11),game=f=>page.evaluate(f);await page.evaluate(()=>localStorage.removeItem('heist2.zwei'))
+    const tap=async(x,y)=>{await still();const p=await page.evaluate(([x,y])=>window.heist().where(x,y),[x,y]);await page.touchscreen.tap(...p);return until(s=>s.player[0]===x&&s.player[1]===y,'flies to '+x+','+y)}
+    await page.waitForTimeout(500);await picture('zwoelf'+w)
+    await page.tap('[data-id=start]');await until(s=>s.briefing,'briefing');await page.waitForTimeout(400);await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
+    assert.match(await page.textContent('#toast'),/Umschalten/);assert(await page.isVisible('[data-id=swap].new'));await still();await picture('zwoelf-anfang'+w)
+    const first=(await see()).player;await page.tap('[data-id=swap]');await still();assert.notDeepEqual((await see()).player,first);assert(!await page.$('[data-id=swap].new'))
+    await tap(0,6);await tap(1,4);assert.equal((await see()).taken,1);await tap(2,6)
+    assert(await game(()=>window.heist.game().plugged.size===1));assert.match(await page.textContent('#toast'),/Eingesteckt/);await page.waitForTimeout(400);await picture('zwoelf-steckt'+w)
+    // Her gate is open. Flown far off, the other one shows at the edge.
+    await tap(5,4);assert.equal(await page.textContent('#key strong'),'steckt')
+    await game(()=>{window.heist.game().guards=[];Object.assign(window.heist.game().player,{x:16,y:4});window.heist.game().path=[]});await still();await page.waitForTimeout(500)
+    const badge=await game(()=>window.heist.view.badge);await picture('zwoelf-rand'+w)
+    if(badge){await page.touchscreen.tap(...badge);await page.waitForTimeout(300);assert.deepEqual((await see()).player,first,'the face at the edge switches')}else assert(w>1000,'a face at the edge')
+    assert.deepEqual(errors,[]);await page.context().close()
+  }
+  console.log('twelve ok')
+}
+async function lure(){ // mission 13: the lure calls, falls silent and calls again, for whoever stands on it
+  const {page,until,errors,picture,still}=await open(1180,820,12),game=f=>page.evaluate(f)
+  await page.waitForTimeout(500);await picture('dreizehn');await page.tap('[data-id=start]');await until(s=>s.briefing,'briefing');await page.waitForTimeout(400);await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
+  await game(()=>{const g=window.heist.game();g.guards=[];Object.assign(g.player,{x:9,y:3});g.path=[]});await page.waitForTimeout(400)
+  const tap=async()=>{await still();const p=await game(()=>window.heist().where(10,3));await page.touchscreen.tap(...p)}
+  await tap();await page.waitForFunction(()=>window.heist.game().lure);assert.match(await page.textContent('#toast'),/Köder ruft/);await page.waitForTimeout(1200);await picture('koeder-ruft')
+  const start=await game(()=>window.heist.game().lure.start);await page.waitForFunction(()=>window.heist.game().tick>window.heist.game().lure.until,null,{timeout:30000});await page.waitForTimeout(250);await picture('koeder-bereit')
+  await tap();await page.waitForFunction(s=>window.heist.game().lure?.start>s,start,{timeout:15000})
+  assert.deepEqual(errors,[]);console.log('lure ok')
 }
 async function title(){ // the first screen goes on where one was; all missions and films fit on one screen; on a phone little stands in the way
   // Silent until the first touch, like Safari.
@@ -197,11 +480,11 @@ async function title(){ // the first screen goes on where one was; all missions 
     await page.waitForFunction(()=>window.S.some(d=>Math.abs(d-45.9)<.1)) // its own music, at once
     const under=await page.evaluate(()=>{const f=document.querySelector('#title footer').getBoundingClientRect();return [...document.querySelectorAll('#title .aside button')].some(b=>b.getBoundingClientRect().bottom>f.top)});assert(!under,'the last line is free at '+w)
     assert.equal(await page.getAttribute('#title footer a','href'),'impressum.html')
-    await page.tap('#title [data-id=help]');await page.waitForTimeout(300);assert.match(await page.textContent('dialog'),/Version \d+\.\d+\.\d+ /);await picture('hilfe'+w);await page.tap('dialog [data-id=close]');await page.waitForTimeout(200)
+    await page.tap('#title [data-id=help]');await page.waitForTimeout(300);assert.match(await page.textContent('dialog'),/Version \d+\.\d+\.\d+/);await picture('hilfe'+w);await page.tap('dialog [data-id=close]');await page.waitForTimeout(200)
     await page.tap('#title [data-id=missions]');await page.waitForSelector('dialog .map')
     const [all,high,cut]=await page.evaluate(()=>{const d=document.querySelector('dialog');return [d.scrollHeight,d.clientHeight,[...d.querySelectorAll('.tile')].filter(t=>t.scrollHeight>t.clientHeight+1).map(t=>t.innerText)]})
     assert(all<=high+1,'scrolls at '+w+': '+all+' > '+high);assert.deepEqual(cut,[],'cut off at '+w);await picture('karte'+w)
-    assert.deepEqual(await page.$$eval('.map .reel',l=>l.map(b=>b.dataset.id)),['see-dach','see-film1','see-r1'])
+    assert.deepEqual(await page.$$eval('.map .reel:not(.glance)',l=>l.map(b=>b.dataset.id)),['see-dach','see-film1','see-r1'])
     await page.tap('dialog [data-id=close]');await page.waitForTimeout(300)
     await page.tap('#title [data-id=go]');await until(s=>s.briefing,'straight to the briefing');assert(await page.isHidden('#title'))
     await page.waitForTimeout(500);await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
@@ -220,17 +503,27 @@ async function pair(){ // mission 11: wake the empty guard with a tap, switch, b
     await game(()=>{const g=window.heist.game();g.guards=[];Object.assign(g.player,{x:8,y:8});g.path=[]});await page.waitForTimeout(900)
     assert(await page.isHidden('[data-id=swap]'))
     await tap(11,8);await page.waitForFunction(()=>/Drei leere Felder/.test(document.querySelector('#toast').textContent));assert(await game(()=>!window.heist.game().other))
+    const exit=()=>page.textContent('.exit span'),late=()=>game(()=>{window.heist.stuck().t=90}),given=()=>game(()=>localStorage.getItem('heist2.tipp10'));assert.equal(await exit(),'Ausgang erreichen')
+    await late();await page.waitForFunction(()=>/Im unteren Raum/.test(document.querySelector('#toast .radio')?.textContent),null,{timeout:20000});assert.equal(await given(),'1')
     await game(()=>{for(let i=0;i<5;i++)window.heist.game().taken.add(3000+i)});await page.waitForTimeout(400);await picture('haken'+w)
-    await tap(11,8);await page.waitForFunction(()=>window.heist.game().other);assert.match(await page.textContent('#toast'),/Umschalten/)
+    // When already adjacent the tap wakes her immediately. The hint and the
+    // switch appear on the next game update. Neither should erase Vera's words.
+    await tap(11,8);await page.waitForFunction(()=>/Umschalten/.test(document.querySelector('#toast .hint')?.textContent)&&/Warum hältst du an/.test(document.querySelector('#toast .radio')?.textContent))
+    assert(await page.isVisible('[data-id=swap]'))
+    await picture('funk'+w)
     const b=await page.locator('[data-id=swap]').boundingBox();assert(b.height>=40&&b.x>=0&&b.x+b.width<=w&&b.y+b.height<=h,'button at '+w)
     await page.waitForFunction(()=>{const g=window.heist.game();return g.tick-g.awake>200});await picture('wach'+w)
+    // She is awake: nobody needs to hear how to wake her. With all cores the controls name the way out, before that nothing is said.
+    assert.equal(await exit(),'Beide zum Ausgang');await late();await page.waitForFunction(()=>/Beide Drohnen müssen zum Ausgang/.test(document.querySelector('#toast .hint')?.textContent),null,{timeout:30000});await picture('beide'+w)
+    await game(()=>{localStorage.setItem('heist2.tipp10','2');document.querySelector('#toast .hint')?.remove()});await late();await page.waitForFunction(()=>/Beide Drohnen/.test(document.querySelector('#toast .hint')?.textContent),null,{timeout:30000});await game(()=>localStorage.setItem('heist2.tipp10','1')) // also for whoever has heard both hints
+    await game(()=>window.heist.game().taken.delete(3004));await late();await page.waitForTimeout(700);assert(!/wecken/.test(await page.textContent('#toast')));assert.equal(await given(),'1');await game(()=>{window.heist.game().taken.add(3004);window.heist.stuck().t=0})
     await page.tap('[data-id=swap]');assert(await game(()=>window.heist.game().player.second));await page.waitForTimeout(300)
     await tap(10,8);assert(await game(()=>!window.heist.game().player.second),'a tap on the other drone switches too')
     // One alone at the exit, then both.
-    await game(()=>{const g=window.heist.game();Object.assign(g.player,{x:15,y:1})});await tap(14,1);await page.waitForFunction(()=>/andere Drohne/.test(document.querySelector('#toast').textContent));await picture('allein'+w)
+    await game(()=>{const g=window.heist.game();Object.assign(g.player,{x:15,y:1})});await tap(14,1);await page.waitForFunction(()=>/fehlt noch die andere Drohne/.test(document.querySelector('#toast').textContent));await picture('allein'+w)
     await game(()=>{const g=window.heist.game();Object.assign(g.other.drone,{x:15,y:1})});await page.tap('[data-id=swap]');await tap(14,1)
-    await page.waitForFunction(()=>window.heist().glory>.6,null,{timeout:30000});await picture('jubel'+w)
-    await page.waitForFunction(()=>window.heist().glory>1);await page.touchscreen.tap(w/2,h/2);await page.waitForSelector('dialog[open] [data-id=retry]',{timeout:60000});await page.waitForTimeout(400);await picture('ende'+w)
+    const past=t=>page.waitForFunction(t=>window.heist().glory>t||document.querySelector('dialog[open] [data-id=retry]'),t,{timeout:60000}) // a slow machine may miss the cheering, then the tap must not hit the dialog
+    await past(.6);await picture('jubel'+w);await past(1);await page.touchscreen.tap(w/2,6);await page.waitForSelector('dialog[open] [data-id=retry]',{timeout:60000});await page.waitForTimeout(400);await picture('ende'+w)
     assert(await game(()=>localStorage.getItem('heist2.won10')==='true'));assert.deepEqual(errors,[]);await page.context().close()
   }
   console.log('pair ok')
@@ -252,8 +545,13 @@ async function swipe(){ // a quick swipe is one field, a resting finger flies on
     if(took>190)return 1 // too slow to be a swipe
     return Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1])
   }
-  for(const ms of [40,90,140])for(const s of [-1,1])assert.equal(await far(ms,1,s),1,'one field after '+ms+' ms')
-  await page.tap('[data-id=retry]');await until(s=>s.tick>0&&s.tick<200,'again');await wait(300)
+  // A guard may have caught the drone already: then the button is in the dialog.
+  const again=async()=>{await wait(300);if(!await page.$('dialog[open]'))await page.tap('[data-id=pause]');await page.waitForSelector('dialog[open]');await wait(300)
+    await page.tap('dialog [data-id=retry],dialog [data-id=restart]');await until(s=>s.tick>0&&s.tick<200,'again');await wait(300)}
+  for(const ms of [40,90,140]){
+    for(const s of [1,-1])assert.equal(await far(ms,s,s),1,'one field after '+ms+' ms') // to the right and back, a crate stands in the other corner
+    await again() // before the guard comes
+  }
   let most=0 // whichever way is free
   for(const [x,y] of [[640,480],[560,480],[560,520],[640,520]]){
     const a=(await see()).player;await touch('touchStart',[600,500]);await touch('touchMove',[x,y]);await wait(800);await touch('touchEnd');await wait(500)
@@ -266,7 +564,7 @@ async function swipe(){ // a quick swipe is one field, a resting finger flies on
   await page.tap('dialog [data-id=again]');await page.waitForFunction(()=>document.fullscreenElement);await until(s=>s.tick>t,'goes on')
   await page.tap('[data-id=full]');await wait(500);assert(!await page.$('dialog[open]'),'left on purpose: no question')
   await page.tap('[data-id=full]');await wait(500);await page.evaluate(()=>document.exitFullscreen());await page.tap('dialog [data-id=install]');await wait(300);await picture('mitnehmen')
-  const code=await page.$eval('#code',c=>c.value);assert.match(code,/won0/)
+  const code=await page.$eval('#code',c=>c.value);assert.match(code,/^STAND-/)
   const other=await open(1180,820);await other.page.tap('[data-id=load]');await other.page.fill('#code',code);await other.page.tap('dialog [data-id=import]');await other.page.waitForSelector('#title h1')
   assert.match(await other.page.textContent('#title'),/Mission 04/);assert.deepEqual([...errors,...other.errors],[])
   console.log('swipe ok')
@@ -283,5 +581,264 @@ async function load(){
   }
   console.log('load ok')
 }
-await Promise.all([play,edit,key,back,cheer,adapt,title,swipe,load,pair].filter(f=>!only||f.name===only).map(f=>f()))
+async function guide(){ // the help: cards to swipe, small live pictures, nothing in it that was not met yet
+  const state=p=>p.evaluate(()=>window.heist.guide()),wait=(p,t)=>p.waitForTimeout(t)
+  const arrives=async(p,n)=>{for(let i=0;i<40;i++){if((await state(p)).now===n&&await p.evaluate(n=>{const t=document.querySelector('.cards');return Math.abs(t.scrollLeft-n*t.clientWidth)<2},n))return wait(p,200);await wait(p,100)}assert.fail('card '+n+' '+JSON.stringify(await state(p)))}
+  for(const [w,h] of [[390,844],[844,390],[820,1180],[1180,820],[320,568]]){
+    const {page,touch,errors,picture}=await open(w,h,13)
+    await page.evaluate(()=>{localStorage.setItem('heist2.ruecken','true');localStorage.setItem('heist2.angerufen','true')})
+    await page.tap('[data-id=title]');if(await page.$('#title.asleep'))await page.tap('[data-id=wake]')
+    await page.tap('#title [data-id=help]');await arrives(page,0)
+    assert.equal(await page.textContent('dialog h2'),'Spielhilfe');assert.match(await page.textContent('.credits'),/Impressum.*Datenschutz.*Version \d+\.\d+\.\d+/)
+    const all=(await state(page)).cards;assert.equal(all.length,7);assert.deepEqual(all.at(-1),['zuzweit','bauen']);assert(all.flat().includes('zwei'))
+    const box=await (await page.$('.cards section figure')).boundingBox(),y=box.y+box.height/2,swipe=async d=>{
+      const x=box.x+box.width*(d>0?.8:.2);await touch('touchStart',[x,y]);for(let i=1;i<=8;i++){await touch('touchMove',[x-d*box.width*.075*i,y]);await wait(page,16)}await touch('touchEnd')}
+    await swipe(1);await arrives(page,1);await swipe(1);await arrives(page,2);await swipe(1);await arrives(page,3);assert.equal((await state(page)).topic,'ecke','swiping leaves no subject out');await swipe(-1);await arrives(page,2);await swipe(-1);await arrives(page,1)
+    await page.tap('.cards section:nth-child(2) .next');await arrives(page,2);await page.keyboard.press('ArrowRight');await arrives(page,3);await page.keyboard.press('ArrowLeft');await arrives(page,2)
+    if(w===390){ // the arrow alone leads through everything, and back again
+      const {pages}=await state(page);assert.deepEqual(pages,all.flat());await page.tap('.tabs [data-id=karte-0]');await arrives(page,0)
+      for(let n=1;n<pages.length;n++){await page.tap('.cards section:nth-child('+n+') .next');await arrives(page,n);const s=await state(page);assert.equal(s.topic,pages[n]);assert(all[s.card].includes(s.topic));assert(await page.evaluate(n=>[...document.querySelectorAll('.cards canvas')].filter(c=>c.width&&c.width!==300).length<=6&&document.querySelectorAll('.cards section')[n].querySelector('canvas').width>0,n),'picture '+n)}
+      assert(await page.isDisabled('.cards section:nth-child('+pages.length+') .next'));await page.keyboard.press('ArrowLeft');await arrives(page,pages.length-2)
+    }
+    for(let i=0;i<7;i++){
+      await page.tap('.tabs [data-id=karte-'+i+']');const first=all.flat().indexOf(all[i][0]);await arrives(page,first)
+      for(const [j,k] of all[i].entries()){
+        const n=first+j;if(j){await page.tap('.cards section:nth-child('+n+') [data-id=thema-'+k+']');await arrives(page,n)}
+        const m=await page.evaluate(i=>{
+          const d=document.querySelector('dialog'),s=document.querySelectorAll('.cards section')[i],r=s.getBoundingClientRect(),t=document.querySelector('.cards').getBoundingClientRect(),e=d.getBoundingClientRect()
+          return {down:d.scrollHeight-d.clientHeight,side:d.scrollWidth-d.clientWidth,cut:s.querySelector('.text').getBoundingClientRect().bottom-t.bottom,off:Math.abs(r.left-t.left),out:e.bottom-innerHeight,head:e.top,on:s.querySelector('[aria-pressed=true]')?.dataset.id,
+            small:[...d.querySelectorAll('.head button,.themen button,.tabs button,.close')].filter(b=>b.offsetHeight<44||b.offsetWidth<44).length,words:s.querySelector('.text').textContent.split(/\s+/).length}
+        },n)
+        assert(all[i].length<2||m.on==='thema-'+k);assert(m.down<=(h===568?60:0)&&m.side<=0&&m.cut<1&&m.off<3&&m.out<=0&&m.head>=0&&!m.small,[w,h,k]+' '+JSON.stringify(m));assert(m.words<=37,k+' '+m.words)
+      }
+    }
+    await picture('hilfe'+w);await page.tap('dialog [data-id=close]');await wait(page,300);assert.equal((await state(page)).on,false,'nothing goes on behind a closed dialog')
+    assert.deepEqual(errors,[]);await page.context().close()
+  }
+  // Somebody new sees nothing of what comes later; in a mission the help opens at what the drone stands in front of, and time stops.
+  const {page,see,until,errors}=await open(390,844)
+  await page.evaluate(()=>localStorage.removeItem('heist2.zwei'));await page.tap('[data-id=help]');await arrives(page,0);assert.deepEqual((await state(page)).cards,[['ziel'],['fliegen'],['kiste','entdeckt'],['tarnung'],['strom'],['tipp'],['zuzweit','bauen']])
+  assert.doesNotMatch(await page.textContent('dialog'),/Schlüssel|Köder|Rücken|Umschalten|Zahlentor|Anruf/);await page.tap('dialog [data-id=close]')
+  await page.tap('[data-id=start]');await until(s=>s.briefing,'briefing');await page.tap('[data-id=skip]');await until(s=>s.tick>5,'playing')
+  await page.evaluate(()=>{const g=window.heist.game(),t=g.objects.find(o=>o.t==='T');for(const b of g.guards)b.asleep=-600;Object.assign(g.player,{x:t.x-1,y:t.y+1});document.querySelector('[data-id=help]').click()})
+  await arrives(page,5);const {tick}=await see();await wait(page,500);assert.equal((await see()).tick,tick,'the mission waits')
+  await page.tap('dialog [data-id=close]');await until(s=>s.tick>tick,'goes on');assert.equal(await page.evaluate(()=>window.heist.view.ring),1)
+  // Straight to the last card, without having seen the others: from the editor, and from the first card.
+  await page.tap('[data-id=editor]');await page.evaluate(()=>document.querySelector('[data-id=draft],[data-id=current]')?.click());await page.waitForSelector('.tools');await page.tap('[data-id=help]');await arrives(page,8)
+  assert.equal(await page.evaluate(()=>window.heist.guide().topic),'bauen');const {n}=await state(page);await wait(page,400);assert((await state(page)).n!==n,'the picture moves');await page.tap('dialog [data-id=close]')
+  await page.reload();await page.waitForFunction(()=>window.heist);await page.tap('[data-id=help]');await page.tap('.tabs [data-id=karte-6]');await arrives(page,8)
+  // The small scenes obey the rules: nobody is caught in them, and what they show does happen.
+  const ends=await page.evaluate(async()=>{
+    const {scenes}=await import('./help.js'),{create,step,positionGuards}=await import('./engine.js'),out={}
+    for(const [k,s] of Object.entries(scenes)){
+      if(s.double)for(const [at,to,,level,moves,edit] of s.films){ // the flights of the two players
+        if(edit)continue
+        const g=create(level);g.tick=s.from;positionGuards(g);out[k]=[]
+        for(let n=0;n<to-at&&!g.result;n++){for(const [t,what] of moves)if(t===n)what(g);step(g);out[k].push(...g.events);g.events=[]}
+      }
+      if(!s.room||s.edit)continue
+      const g=create(s.room);g.tick=s.from||0;positionGuards(g);out[k]=new Set()
+      for(let n=0;n<s.end&&!g.result;n++){for(const [at,what] of s.do)if(at===n)what(g);step(g);for(const e of g.events)out[k].add(e);g.events=[]}
+      out[k]=[...out[k]]
+    }
+    return out
+  })
+  for(const [k,e] of Object.entries(ends))assert(!e.includes('caught')&&!e.includes('trap')&&(k==='entdeckt'||!e.includes('alert')),k+' '+e)
+  for(const [k,e] of [['ziel','win'],['kiste','collect'],['ecke','collect'],['entdeckt','wary'],['tarnung','cloak'],['tarnung','collect'],['strom','collect'],['schalter','open'],['koeder','lure'],['koeder','collect'],['pin','open'],['schluessel','plug'],['schluessel','collect'],['ruecken','drain'],['zwei','win'],['zuzweit','win']])assert(ends[k].includes(e),k+' '+e+' '+ends[k])
+  // The moment somebody is recognised is large enough to be seen, inside the picture. The tools never cover the drone.
+  await page.tap('.tabs [data-id=karte-2]');await arrives(page,2);await page.tap('.cards section:nth-child(3) [data-id=thema-entdeckt]');await page.waitForFunction(()=>window.heist.guide().n>=43&&window.heist.guide().n<60,null,{polling:16})
+  const bar=await page.evaluate(()=>{const b=[...document.querySelectorAll('.balken')].find(b=>!b.closest('section').inert),r=b.getBoundingClientRect(),f=b.closest('figure').getBoundingClientRect();return {w:r.width,full:b.firstChild.offsetWidth/b.clientWidth,seen:+b.style.opacity,inside:r.top>f.top&&r.left>f.left&&r.right<f.right}})
+  assert(bar.w>=90&&bar.full>.6&&bar.seen&&bar.inside,JSON.stringify(bar));await page.tap('dialog [data-id=close]')
+  // Passing on a level: the link is the golden button, the code comes after it, and what is shared is the link.
+  for(const can of [true,false]){
+    await page.evaluate(can=>{Object.defineProperty(navigator,'share',{value:can?async d=>{window.shared=d}:undefined,configurable:true});document.querySelector('[data-id=share]').click()},can)
+    const order=await page.$$eval('dialog .stack button',b=>b.map(x=>x.dataset.id+(x.classList.contains('primary')?'!':'')));assert.deepEqual(order,can?['send!','url','copy']:['url!','copy'])
+    if(can){await page.tap('dialog [data-id=send]');assert.match(await page.evaluate(()=>window.shared.url),/^http.*#PH2-/)}
+    await page.tap('dialog [data-id=close]')
+  }
+  assert.deepEqual(errors,[]);await page.context().close();console.log('guide ok')
+}
+async function save(){ // how far somebody is goes from one device to another, typed or as a link, and only ever adds
+  for(const [w,h] of [[390,844],[844,390],[1180,820]]){
+    const a=await open(w,h,5);await a.page.tap('[data-id=missions]');await a.page.tap('dialog [data-id=saving]');await a.page.waitForTimeout(300);await a.picture('stand'+w)
+    const code=await a.page.inputValue('#code');assert.match(code,/^STAND(-\w{1,4})+$/)
+    assert(await a.page.evaluate(()=>{const c=document.querySelector('#code'),d=document.querySelector('dialog');return c.scrollWidth<=c.clientWidth&&d.scrollWidth<=d.clientWidth}),'fits '+w)
+    const b=await open(w,h);await b.page.evaluate(()=>localStorage.setItem('heist2.won7','true'))
+    await b.page.tap('[data-id=missions]');await b.page.tap('dialog [data-id=saving]')
+    await b.page.fill('#other',code.slice(0,-1)+(code.endsWith('7')?'8':'7'));await b.page.tap('[data-id=adopt]');assert.match(await b.page.textContent('dialog .error'),/Tippfehler/)
+    await b.page.fill('#other',code.toLowerCase().replaceAll('-',' '));await b.page.tap('[data-id=adopt]');await b.page.waitForSelector('#title [data-id=go]')
+    const won=()=>b.page.evaluate(()=>Object.keys(localStorage).filter(k=>/won/.test(k)).sort().join());assert.equal(await won(),[0,1,2,3,4,7].map(i=>'heist2.won'+i).join())
+    const c=await open(w,h);await c.page.evaluate(h=>location.hash=h,code);await c.page.tap('dialog [data-id=take]');await c.page.waitForSelector('#title [data-id=go]')
+    assert(await c.page.evaluate(()=>localStorage.getItem('heist2.won4')==='true'))
+    for(const t of [a,b,c]){assert.deepEqual(t.errors,[]);await t.page.context().close()}
+  }
+  console.log('save ok')
+}
+// The save outside of localStorage: in the address, asked for before anything is added, and as a picture.
+async function stand(){
+  const won=p=>p.evaluate(()=>Object.keys(localStorage).filter(k=>/won/.test(k)).sort().map(k=>k.slice(10)).join()),hash=p=>p.evaluate(()=>location.hash)
+  const go=async(t,h,query='?test&titel')=>{await t.page.goto(address+'impressum.html');await t.page.goto(address+query+h);await t.page.waitForFunction(()=>window.heist)}
+  const asks=async p=>await p.isVisible('dialog[open] [data-id=take]')
+  // After a win the address has it. The storage is emptied, one tap brings everything back.
+  const a=await open(1180,820);await a.page.evaluate(()=>{window.asked=0;navigator.storage.persist=()=>{window.asked++;return Promise.reject(Error())}})
+  assert.equal(await hash(a.page),'');await a.page.evaluate(()=>window.heist.win());await a.page.waitForSelector('dialog[open] .primary',{timeout:30000})
+  const one=await hash(a.page);assert.match(one,/^#STAND-/);assert.equal(await a.page.evaluate(()=>window.asked),1)
+  assert.equal(await a.page.evaluate(async h=>(await import('./save.js')).unpack(h).includes('won0'),one),true)
+  await go(a,one);assert(!await asks(a.page)&&await a.page.isVisible('#title [data-id=go]'),'the own address: nothing to see')
+  await a.page.evaluate(()=>localStorage.clear());await a.page.reload();await a.page.waitForSelector('dialog[open] [data-id=take]');await a.picture('frage')
+  assert.match(await a.page.textContent('dialog'),/1 Mission geschafft.*Weiter bei Mission 2.*Von vorn/);await a.page.waitForTimeout(400);await a.page.mouse.click(20,400);await a.page.keyboard.press('Escape');assert(await asks(a.page),'wants an answer')
+  assert.equal(await won(a.page),'','nothing is added before');assert(!await a.page.$('#film'))
+  await a.page.tap('[data-id=take]');assert.equal(await won(a.page),'0');assert.equal(await hash(a.page),one)
+  assert(await a.page.isVisible('#title [data-id=go]'),'one tap is enough');assert.match(await a.page.textContent('#title'),/Mission 02/)
+  // A friend's link on a device without a save, and on one that has less.
+  const code=await a.page.evaluate(async()=>'#'+(await import('./save.js')).pack(k=>/^won[0-6]$|^schwer3$|^film$/.test(k)))
+  const b=await open(390,844);await go(b,code);assert.match(await b.page.textContent('dialog'),/7 Missionen geschafft.*Weiter bei Mission 8/);await b.page.waitForTimeout(300);await b.picture('frage390')
+  await b.page.tap('[data-id=stay]');assert.equal(await won(b.page),'');assert.equal(await hash(b.page),'');assert.match(await b.page.textContent('#title'),/Spielen/);await b.page.reload();await b.page.waitForSelector('#title h1');assert(!await asks(b.page))
+  await go(b,code);await b.page.tap('[data-id=take]');assert.equal(await won(b.page),'0,1,2,3,4,5,6')
+  const c=await open(844,390);await c.page.evaluate(()=>{for(const i of [0,1,8])localStorage.setItem('heist2.won'+i,'true')})
+  await go(c,code);assert.match(await c.page.textContent('dialog'),/7 Missionen.*3 Missionen/);await c.page.waitForTimeout(300);await c.picture('frage844')
+  await c.page.reload();await c.page.waitForSelector('dialog[open] [data-id=take]');assert.equal(await hash(c.page),code,'no answer yet, the address waits')
+  await c.page.tap('[data-id=stay]');assert.equal(await won(c.page),'0,1,8');const own=await hash(c.page);assert(own&&own!==code)
+  await c.page.evaluate(h=>location.hash=h,code);await c.page.waitForSelector('dialog[open] [data-id=take]');await c.page.tap('[data-id=take]');assert.equal(await won(c.page),'0,1,2,3,4,5,6,8')
+  await go(c,code);assert(!await asks(c.page)&&await c.page.isVisible('#title h1'),'has more');assert.notEqual(await hash(c.page),code)
+  await c.page.goto(address+'impressum.html');await c.page.goto(address+'?test&titel'+code.slice(0,-1)+(code.endsWith('7')?'8':'7'),{waitUntil:'commit'});await c.page.waitForFunction(()=>/stimmt nicht/.test(document.querySelector('#toast')?.textContent),null,{polling:100});await c.page.waitForFunction(()=>window.heist);assert(await c.page.isVisible('#title h1'))
+  // Links to a level and a replay work as before, trial levels leave the address alone.
+  const links=await c.page.evaluate(async()=>{const [{encode},{missions,RULES}]=await Promise.all([import('./share.js'),import('./engine.js')]);return [encode({level:{...missions[0],name:'Von dir'}}),encode({level:missions[0],moves:[[1,2,2]],ticks:90,rules:RULES})]})
+  for(const [i,l] of links.entries()){await go(c,'#'+l);assert.equal((await c.see()).mode,i?'replay':'preview');assert(await c.page.isHidden('#title')&&!await asks(c.page));assert.equal(await hash(c.page),'');if(!i)assert.match(await c.page.textContent('main'),/Von dir/)}
+  await go(c,'','?probe=1&test');await c.page.waitForTimeout(200);assert.equal(await hash(c.page),'')
+  // The card from the dialog of the save: a real picture that is shared, or downloaded where nothing can be shared.
+  for(const [w,h] of [[390,844],[844,390],[820,1180],[1180,820]]){
+    const d=await open(w,h,8);await d.page.tap('[data-id=missions]');await d.page.tap('dialog [data-id=saving]');await d.page.tap('dialog [data-id=card]');await d.page.waitForSelector('.card .primary:not(:disabled)')
+    await d.page.waitForFunction(()=>document.querySelector('.card img').naturalWidth===1800);await d.page.waitForTimeout(300);await d.picture('karte-dialog'+w)
+    assert(await d.page.evaluate(()=>{const d=document.querySelector('dialog');return d.scrollHeight<=d.clientHeight+1&&d.scrollWidth<=d.clientWidth}),'fits '+w)
+    if(w===390){
+      await d.page.evaluate(()=>{navigator.canShare=()=>true;navigator.share=async x=>{window.shared=[x.files[0].type,x.files[0].size,navigator.userActivation.isActive]}});await d.page.tap('[data-id=keepCard]')
+      const [type,size,tap]=await d.page.evaluate(()=>window.shared);assert(type==='image/png'&&size>3e5&&tap)
+    }else if(w===1180){
+      await d.page.evaluate(()=>{navigator.canShare=undefined});const [file]=await Promise.all([d.page.waitForEvent('download'),d.page.tap('[data-id=keepCard]')]);assert.equal(file.suggestedFilename(),'Einheit-Eins-Spielstand.png')
+      if(folder)await file.saveAs(folder+'/karte.png')
+    }
+    await d.page.tap('.card [data-id=saving]');assert(await d.page.isVisible('#code'));assert.deepEqual(d.errors,[]);await d.page.context().close()
+  }
+  for(const t of [a,b,c])assert.deepEqual(t.errors,[]);console.log('stand ok')
+}
+async function settings(){ // everything on one screen, kept, silent with two taps, and back to where one was
+  for(const [w,h] of [[390,844],[844,390],[820,1180],[1180,820]]){
+    const {page,see,until,touch,errors,picture}=await open(w,h,2),wait=n=>page.waitForTimeout(n),kept=k=>page.evaluate(k=>JSON.parse(localStorage.getItem('heist2.'+k)),k)
+    const fits=what=>page.evaluate(()=>{const d=document.querySelector('dialog'),r=d.getBoundingClientRect(),all=[...d.querySelectorAll('button,input')].map(b=>b.getBoundingClientRect());return d.scrollHeight<=d.clientHeight+1&&d.scrollWidth<=d.clientWidth+1&&r.top>=0&&r.bottom<=innerHeight&&all.every(a=>a.height>=44&&a.left>=0&&a.right<=innerWidth)}).then(ok=>assert(ok,what+' fits at '+w))
+    // From the first screen and back to it.
+    await page.goto(address+'?test&titel');await page.waitForSelector('#title h1');if(await page.$('#title.asleep'))await page.tap('[data-id=wake]')
+    await page.tap('#title [data-id=settings]');await wait(300);await fits('settings');await picture('einst-titel'+w)
+    await page.tap('dialog [data-id=sound]');assert.equal(await kept('sound'),false,'silent after two taps');assert(await page.$('dialog [data-id=sound][title="Ton einschalten"]'))
+    // The finger on the handle.
+    const drag=async(k,to)=>{const b=await page.locator('[data-laut='+k+']').boundingBox(),y=b.y+b.height/2,at=v=>b.x+22+(b.width-44)*v/100,from=await page.$eval('[data-laut='+k+']',e=>+e.value)
+      await touch('touchStart',[at(from),y]);for(let i=1;i<=8;i++){await touch('touchMove',[at(from+(to-from)*i/8),y]);await wait(40)}await touch('touchEnd')}
+    await drag('musik',30);await drag('klang',100);assert.equal(await kept('sound'),true,'moving a slider turns the sound on')
+    const hears=()=>page.evaluate(()=>{window.heard=0;setInterval(()=>{if(window.heist().voice>.02)window.heard++},30)});await hears()
+    await drag('vera',50);await page.waitForFunction(()=>window.heard>3,null,{timeout:9000})
+    let v=await kept('laut');assert(Math.abs(v.musik-30)<6&&Math.abs(v.vera-50)<6&&v.klang>94,JSON.stringify(v))
+    await page.tap('dialog [data-id=drohne]');assert.equal(await page.getAttribute('[data-id=drohne]','aria-checked'),'true');assert.equal(await page.getAttribute('[data-id=stelle]','aria-checked'),'false');await picture('einst-drohne'+w)
+    await page.tap('dialog .close');assert(await page.isVisible('#title [data-id=go]'),'back on the first screen')
+    await page.reload();await page.waitForSelector('#title h1');if(await page.$('#title.asleep'))await page.tap('[data-id=wake]')
+    await page.tap('#title [data-id=settings]');assert.deepEqual(await page.$$eval('[data-laut]',l=>l.map(e=>+e.value)),[v.musik,v.vera,v.klang]);assert.equal(await page.getAttribute('[data-id=drohne]','aria-checked'),'true')
+    await page.tap('dialog [data-id=usual]');assert.deepEqual(await kept('laut'),{musik:75,vera:75,klang:75});assert.equal(await kept('steuerung'),'stelle');assert.equal(await page.getAttribute('[data-id=stelle]','aria-checked'),'true')
+    await page.keyboard.press('Escape');await wait(100);assert(!await page.$('dialog[open]'))
+    // Over the briefing, in flight and in the pause.
+    await page.tap('#title [data-id=go]');await until(s=>s.briefing&&s.text,'briefing')
+    if(await page.isVisible('header [data-id=settings]')){await page.tap('header [data-id=settings]');await wait(300);await page.tap('dialog .close');await hears();await page.waitForFunction(()=>window.heard>3,null,{timeout:9000});assert((await see()).briefing,'she goes on')}
+    await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
+    if(await page.isVisible('header [data-id=settings]')){await page.tap('header [data-id=settings]');const t=(await see()).tick;await wait(300);assert.equal((await see()).tick,t,'stands still');await page.tap('dialog .close');await until(s=>s.tick>t,'flies on')}
+    await page.tap('[data-id=pause]');await wait(200);await fits('pause');await picture('pause'+w);await page.tap('dialog [data-id=settings]');await wait(200);await fits('settings');await picture('einst-pause'+w)
+    const t=(await see()).tick;await page.tap('dialog .close');assert.equal(await page.textContent('dialog h2'),'Pause');await wait(200);assert.equal((await see()).tick,t);await page.tap('dialog [data-id=close]');await until(s=>s.tick>t,'flies on')
+    assert.deepEqual(errors,[]);await page.context().close()
+  }
+  console.log('settings ok')
+}
+async function pilot(){ // the control like a drone: up is forwards, the side turns her, in mission 12 each of the two has her own front
+  for(const [w,h] of [[390,844],[844,390],[820,1180],[1180,820]]){
+    const {page,see,until,touch,errors,picture}=await open(w,h,12),wait=n=>page.waitForTimeout(n)
+    await page.evaluate(()=>{localStorage.setItem('heist2.steuerung','"drohne"');localStorage.setItem('heist2.fassung11','0')});await page.reload();await page.waitForFunction(()=>window.heist)
+    await page.tap('[data-id=missions]');await page.tap('dialog [data-id=mission-11]');await wait(400);await page.tap('[data-id=start]');await until(s=>s.briefing,'briefing');await wait(500);await page.tap('[data-id=skip]');await until(s=>s.tick>0,'runs')
+    // An empty floor, so that nothing is in the way of what is tested.
+    const clear=(x,y,d)=>page.evaluate(([x,y,d])=>{const g=window.heist.game();g.guards=[];g.level={...g.level,rows:g.level.rows.map((r,j)=>[...r].map((t,i)=>/[EF]/.test(t)?t:'.').join(''))};g.path=[];Object.assign(g.player,{x,y})},[x,y,d])
+    await clear(5,4);await wait(200)
+    const X=w*.55,Y=h*.55,DIR=[[1,0],[0,1],[-1,0],[0,-1]],start=(await see()).nose
+    const swipe=async(...way)=>{await touch('touchStart',[X,Y]);let [x,y]=[X,Y];for(const [dx,dy,stay=0] of way){for(let i=1;i<=5;i++)await touch('touchMove',[x+dx*i/5,y+dy*i/5]);x+=dx;y+=dy;if(stay)await wait(stay)}await touch('touchEnd')}
+    const rest=async()=>{let a,b;do{a=(await see()).player;await wait(250);b=(await see()).player}while(a+''!==b+'');return see()}
+    // The side: she turns on the spot, a long swipe is one turn as well.
+    const a=await see();await swipe([-45,0]);await until(s=>s.nose===(start+3)%4,'left is her left');let b=await rest();assert.deepEqual(b.player,a.player,'on the spot')
+    await page.evaluate(([X,Y])=>{ // inside the page, a slow test machine would make a rest of every step
+      const fire=(t,k)=>document.querySelector('#world').dispatchEvent(new PointerEvent(t,{pointerId:7,pointerType:'touch',bubbles:true,clientX:X+k*110,clientY:Y+k*12}))
+      fire('pointerdown',0);for(let i=1;i<=12;i++)fire('pointermove',i/12);fire('pointerup',1)
+    },[X,Y]);await until(s=>s.nose===start,'and right');await wait(500);b=await rest();assert.equal(b.nose,start,'one turn, however long');assert.deepEqual(b.player,a.player)
+    await wait(200);const pose=await page.evaluate(()=>window.heist.view.noses.get(window.heist.game().player));assert.equal(pose,start)
+    // Up: forwards in the direction she looks, and on as long as the finger stays.
+    const along=(p,q,d)=>(q[0]-p[0])*DIR[d][0]+(q[1]-p[1])*DIR[d][1]
+    for(const d of [2,1,0,3]){
+      await clear(5,4);while((await see()).nose!==d){const n=(await see()).nose;await swipe([45,0]);await until(s=>s.nose===(n+1)%4,'turns')}
+      const p=(await see()).player;await swipe([0,-45,900]);let q=await rest(),n=along(p,q.player,d);assert(n>=2,'flies on '+n+' towards '+d);assert.equal(q.nose,d)
+      const r=q.player;await swipe([0,45]);q=await rest();n=along(r,q.player,d);assert(n<=-1,'backwards '+n);assert.equal(q.nose,d,'without a turn') // a slow machine may make a held finger of it
+    }
+    // One finger without lifting it: turn first, then up.
+    await clear(5,4);const p=await see();await swipe([-30,0,350],[0,-50,700]);b=await rest();assert.equal(b.nose,(p.nose+3)%4);assert(along(p.player,b.player,b.nose)>=1,'turned, then forwards')
+    await touch('touchStart',[X,Y]);await touch('touchMove',[X,Y-20]);await touch('touchMove',[X,Y-45]);await wait(300);await picture('pilot'+w);await touch('touchEnd');await rest()
+    // Two fingers are the camera.
+    const c=await see();await touch('touchStart',[X,Y]);await touch('touchStart',[X,Y],[X+90,Y]);for(let i=1;i<=6;i++)await touch('touchMove',[X-i*15,Y],[X+90-i*15,Y]);await touch('touchEnd');b=await see();assert(!b.following);assert.deepEqual([b.player,b.nose],[c.player,c.nose])
+    // A tap flies as ever, and she looks along the last step.
+    await clear(5,4);await page.evaluate(()=>document.querySelector('[data-id=ride]').click());await wait(900);const at=await page.evaluate(()=>window.heist().where(6,4));await page.touchscreen.tap(...at);b=await until(s=>s.player+''==='6,4','tap');assert.equal((await rest()).nose,0)
+    // The other drone has a front of her own.
+    const mine=(await see()).nose;await page.tap('[data-id=swap]');await wait(200);await page.evaluate(()=>Object.assign(window.heist.game().player,{x:2,y:4}));const other=(await see()).nose;await swipe([45,0]);await until(s=>s.nose===(other+1)%4,'the other turns');await wait(400);await picture('pilot-zwei'+w)
+    await page.tap('[data-id=swap]');await wait(150);assert.equal((await see()).nose,mine,'the first one still looks where she looked');await page.tap('[data-id=swap]');await wait(150);assert.equal((await see()).nose,(other+1)%4);await page.tap('[data-id=swap]')
+    // Keys.
+    await clear(5,4);await wait(100);const k=await see();await page.keyboard.press('ArrowRight');await wait(100);b=await see();assert.equal(b.nose,(k.nose+1)%4);assert.deepEqual(b.player,k.player)
+    await page.keyboard.down('w');await wait(700);await page.keyboard.up('w');let q=await rest();assert(along(k.player,q.player,b.nose)>=1);const z=q.player;await page.keyboard.press('s');q=await rest();assert(along(z,q.player,b.nose)<=-1);assert.equal(q.nose,b.nose)
+    // The replay knows nothing of turns, and the help speaks of this control.
+    assert(await page.evaluate(()=>window.heist.game().log.every(m=>m.length===3&&(typeof m[1]==='number'||/^(swap|mercy|strict|rest)$/.test(m[1])))))
+    await page.tap('[data-id=pause]');await page.tap('dialog [data-id=settings]');await page.tap('dialog [data-id=stelle]');assert.equal(await page.evaluate(()=>window.heist.view.noses),null);await page.tap('dialog [data-id=drohne]');await page.tap('dialog .close');await page.tap('dialog [data-id=close]')
+    if(!await page.isVisible('header [data-id=help]')){await page.tap('[data-id=pause]');await page.tap('dialog [data-id=home]')}
+    await page.tap('header [data-id=help]');await page.tap('.tabs [data-id=karte-1]');await wait(900);assert.equal((await page.evaluate(()=>window.heist.guide())).topic,'lenken')
+    assert.match(await page.textContent('.cards section:nth-child(2)'),/Sie dreht sich/);assert(await page.evaluate(()=>{const d=document.querySelector('dialog');return d.scrollHeight<=d.clientHeight+1}),'help fits at '+w);await wait(5200);await picture('hilfe-pilot'+w)
+    assert.deepEqual(errors,[]);await page.context().close()
+  }
+  // The usual control has no front: a finger goes by the grid as ever.
+  const {page,see}=await open(1180,820,1);await page.tap('[data-id=start]');await page.waitForTimeout(700);await page.tap('[data-id=skip]');assert.equal((await see()).nose,undefined);assert.equal(await page.evaluate(()=>window.heist.view.noses),null)
+  console.log('pilot ok')
+}
+async function headings(){
+  const {page,errors}=await open(1080,720,11)
+  await page.waitForSelector('.brief h1')
+  assert.equal(await page.getAttribute('.brief h1','aria-label'),'Mission 12 '+missions[11].name)
+  // The number stands beside the name: a title that breaks pushes the objectives onto the drones.
+  await page.setViewportSize({width:1180,height:820});await page.evaluate(()=>document.fonts.ready)
+  assert(await page.evaluate(()=>{const h=document.querySelector('.brief h1');return h.offsetHeight<1.5*parseFloat(getComputedStyle(h).lineHeight)}),'title of 12 in one line')
+  assert.equal(await page.textContent('.exit span'),'Beide zum Ausgang')
+  assert.equal(await page.getAttribute('nav [aria-current=true]','data-id'),'missions')
+  for(const [id,title] of [['replays','Meine Flüge'],['help','Spielhilfe'],['load','Code laden'],['share','Level teilen'],['missions','Missionen']]){
+    await page.tap('[data-id='+id+']')
+    await page.getByRole('dialog',{name:title,exact:true}).waitFor()
+    assert.equal(await page.locator('dialog .overline').count(),0)
+    if(id!=='missions')await page.tap('dialog .close')
+  }
+  await page.evaluate(()=>document.fonts.ready)
+  for(const [width,height] of [[320,568],[390,844],[568,320],[667,375],[740,360],[844,390],[1180,820]]){
+    await page.setViewportSize({width,height})
+    const overlaps=await page.locator('dialog').evaluate(d=>{
+      const items=[...d.querySelectorAll('h2,.first button,.close,.aside button,.map')]
+      const boxes=items.map(e=>{
+        const r=document.createRange()
+        r.selectNodeContents(e)
+        return e.tagName==='H2'?r.getBoundingClientRect():e.getBoundingClientRect()
+      })
+      return items.filter((_,i)=>boxes.slice(0,i).some(b=>{
+        const a=boxes[i]
+        return a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top
+      })).map(e=>e.className||e.innerText)
+    })
+    assert.deepEqual(overlaps,[],'mission menu overlaps at '+width)
+  }
+  assert.deepEqual(errors,[])
+  await page.context().close()
+  console.log('headings ok')
+}
+await Promise.all([headings,play,signal,caught,edit,save,stand,key,back,cheer,between,glances,adapt,phone,choice,hint,twelve,lure,title,swipe,load,pair,guide,settings,pilot].filter(f=>!only||f.name===only).map(f=>f()))
 await browser.close()
