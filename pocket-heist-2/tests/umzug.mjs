@@ -32,6 +32,9 @@ assert.equal(read('won2'),true);assert.equal(read('won1'),true);assert.equal(rea
 // a parcel full of replays never pushes out what is here, and none comes from the future
 fresh();store('runs',Array.from({length:11},(_,i)=>run(100+i)));moveIn({runs:JSON.stringify([run(Date.now()+1e9),...Array.from({length:11},(_,i)=>run(500+i))])})
 assert.equal(read('runs').length,12);assert.equal(read('runs').filter(r=>r.date<200).length,11);assert(read('runs').every(r=>r.date<=Date.now()))
+// whether flights are sent: a no comes along, a yes never does, and what was decided here stays
+fresh();moveIn({senden:'true'});assert.equal(read('senden',null),null);moveIn({senden:'false'});assert.equal(read('senden'),false)
+moveIn({senden:'true'});assert.equal(read('senden'),false);store('senden',true);moveIn({senden:'false'});assert.equal(read('senden'),true)
 // nothing stored: a plain address, links and legal pages go through
 assert.equal(visit(OLD,shelf()).to,NEW);assert.equal(visit(OLD+link,shelf()).to,NEW+link)
 assert.equal(visit(OLD+'impressum.html',old).to,NEW+'impressum.html');assert.equal(visit(OLD+'datenschutz.html',old).to,NEW+'datenschutz.html')

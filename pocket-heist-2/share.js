@@ -48,6 +48,7 @@ export function moveIn(save){
         if(more.length)store(key,[...mine,...more].sort((a,b)=>b.date-a.date))
       }else if(key==='draft'){if(here===null&&v&&validate(v)!=='Ungültiges Level.')store(key,v)} // a draft may be unfinished
       else if(key==='form'){if(here===null&&Number.isFinite(v?.even)&&Number.isFinite(v?.seen))store(key,{even:v.even,seen:v.seen})}
+      else if(key==='senden'){if(here===null&&v===false)store(key,false)} // only a no comes along, a link must never switch the sending on
       else if(/^[a-z][a-z0-9]{1,11}$/.test(key)&&(typeof v==='boolean'||Number.isFinite(v))&&(here===null||v===true&&here===false&&key!=='sound'))store(key,v)
     }catch{}
   }
