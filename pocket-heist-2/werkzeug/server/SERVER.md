@@ -14,7 +14,7 @@ Der Server sieht alle zwei Minuten nach, ob sich auf `main` etwas in `pocket-hei
 
 - `dig +short` für `nurnochdreikerne.de` und `www.nurnochdreikerne.de`: beide zeigen auf dieselbe Adresse wie `tippdichraus.de`, AAAA gibt es nicht.
 - Auf dem Server: `apache2ctl -S`, `apache2ctl -M | grep -E 'rewrite|headers|deflate|mime'`, `ls /var/www /etc/apache2/sites-available`, `df -h /var/www` (gebraucht werden 150 MB), `command -v git rsync certbot`.
-- `/etc/logrotate.d/apache2` steht auf 14 Tage, so steht es in `datenschutz.html`.
+- `/etc/logrotate.d/apache2` steht auf 14 Dateien: Eine Zeile ist nach 15 Tagen weg, so steht es in `datenschutz.html`. `/etc/apache2/conf-enabled/weblog-kurzip.conf` ist da; von dort kommt das Format `kurzip`.
 
 ## 2. Einrichten
 
@@ -36,7 +36,7 @@ certbot --apache --redirect -d nurnochdreikerne.de -d www.nurnochdreikerne.de
 systemctl enable --now nurnochdreikerne.timer
 ```
 
-In der Datei, die certbot anlegt (`…-le-ssl.conf`), stehen in **beiden** Virtual Hosts `LogFormat`, `CustomLog … ohneip` und `ErrorLogFormat`. `certbot renew --dry-run` muss klappen.
+In der Datei, die certbot anlegt (`…-le-ssl.conf`), stehen in **beiden** Virtual Hosts `CustomLog … kurzip` und `ErrorLogFormat`. `certbot renew --dry-run` muss klappen.
 
 ## 3. Prüfen
 
@@ -51,7 +51,7 @@ for p in .htaccess tests/play.mjs werkzeug/vera.py README.md; do curl -s -o /dev
 for d in flipschach tippdichraus dielaufkatze hierkeinpony; do curl -sI https://$d.de/ | head -1; done                                # weiterhin 200
 ```
 
-Die letzte Zeile von `/var/log/apache2/nurnochdreikerne-access.log` zeigt keine IP-Adresse. Danach im Browser spielen, mit Ton und Film, und bei GitHub den Ablauf einmal neu starten: Er muss grün werden.
+Die letzte Zeile von `/var/log/apache2/nurnochdreikerne-access.log` zeigt nur eine gekürzte IP-Adresse (letzte Zahl 0), bei `/flug` gar keine. Danach im Browser spielen, mit Ton und Film, und bei GitHub den Ablauf einmal neu starten: Er muss grün werden.
 
 ## 4. Die alte Adresse umstellen
 

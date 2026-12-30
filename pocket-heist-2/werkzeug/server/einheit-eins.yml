@@ -18,7 +18,7 @@
         LogLevel warn proxy:crit proxy_http:crit
     # Only the virtual host of nurnochdreikerne.de itself for port 443 gets the lines, behind its ErrorLog. Lines that are there already go first.
     our_lines: '(?m)^[ \t]*(?:ProxyRequests |ProxyPass /flug |LogLevel ).*\n'
-    our_vhost: '(?s)(<VirtualHost \*:443>\s+ServerName nurnochdreikerne\.de\n(?:(?!</VirtualHost>).)*?\n[ \t]*CustomLog [^\n]* ohneip\n[ \t]*ErrorLogFormat "\[%t\] \[%l\] %M"\n[ \t]*ErrorLog [^\n]*\n)'
+    our_vhost: '(?s)(<VirtualHost \*:443>\s+ServerName nurnochdreikerne\.de\n(?:(?!</VirtualHost>).)*?\n[ \t]*CustomLog [^\n]* (?:ohneip|kurzip)\n[ \t]*ErrorLogFormat "\[%t\] \[%l\] %M"\n[ \t]*ErrorLog [^\n]*\n)'
     vhost_old: "{{ vhost_file.content | b64decode }}"
     vhost_bare: "{{ vhost_old | regex_replace(our_lines, '') }}"
     vhost_new: "{{ vhost_bare | regex_replace(our_vhost, '\\g<1>' ~ proxy_lines) }}"
